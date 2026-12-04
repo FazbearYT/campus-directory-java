@@ -37,6 +37,12 @@ public final class BinaryContactSerializer implements Serializer<ContactArchive>
                     writeString(output, contact.organization());
                     writeString(output, contact.position());
                     output.writeInt(contact.extension());
+                    if (data.version() >= 2) {
+                        writeString(output, contact.note());
+                    }
+                    if (data.version() >= 3) {
+                        output.writeBoolean(contact.favorite());
+                    }
                 }
             }
         });
@@ -49,9 +55,7 @@ public final class BinaryContactSerializer implements Serializer<ContactArchive>
                 throw new IOException("Неверная сигнатура бинарного файла");
             }
             int version = input.readInt();
-            if (version != ContactArchive.CURRENT_VERSION) {
-                throw new IOException("Неподдерживаемая версия: " + version);
-            }
+            ContactArchive.requireSupportedVersion(version);
             int count = input.readInt();
             if (count < 0 || count > input.available() / (7 * Integer.BYTES)) {
                 throw new IOException("Некорректное число контактов: " + count);
@@ -60,7 +64,9 @@ public final class BinaryContactSerializer implements Serializer<ContactArchive>
             for (int index = 0; index < count; index++) {
                 contacts.add(new ContactData(ContactType.valueOf(readString(input)),
                         readString(input), readString(input), readString(input),
-                        readString(input), readString(input), input.readInt()));
+                        readString(input), readString(input), input.readInt(),
+                        version >= 2 ? readString(input) : null,
+                        version >= 3 ? readFavorite(input) : null));
             }
             if (input.read() != -1) {
                 throw new IOException("Лишние данные после списка контактов");
@@ -77,6 +83,15 @@ public final class BinaryContactSerializer implements Serializer<ContactArchive>
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         output.writeInt(bytes.length);
         output.write(bytes);
+    }
+
+    private static boolean readFavorite(DataInputStream input) throws IOException {
+        int value = input.readUnsignedByte();
+        return switch (value) {
+            case 0 -> false;
+            case 1 -> true;
+            default -> throw new IOException("Некорректный признак «Избранное»: " + value);
+        };
     }
 
     private static String readString(DataInputStream input) throws IOException {

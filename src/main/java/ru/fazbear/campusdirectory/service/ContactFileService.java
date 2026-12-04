@@ -17,9 +17,12 @@ public final class ContactFileService {
         if (cancelled.getAsBoolean()) {
             throw new CancellationException("Импорт отменён");
         }
-        ContactArchive archive = serializer.load(file);
+        return restore(serializer.load(file), cancelled, progress);
+    }
+
+    public ContactDirectory restore(ContactArchive archive, BooleanSupplier cancelled, IntConsumer progress) {
         var directory = new ContactDirectory();
-        directory.replaceAll(archive.contacts().stream().map(data -> data.toContact()).toList(),
+        directory.replaceAll(archive.migrateToCurrent().contacts().stream().map(data -> data.toContact()).toList(),
                 cancelled, progress);
         return directory;
     }

@@ -43,6 +43,10 @@ public final class ContactValidator {
             errors.add("Организация должна занимать одну строку");
         }
 
+        if (containsLineBreak(contact.getNote())) {
+            errors.add("Заметка должна занимать одну строку");
+        }
+
         if (contact instanceof CorporateContact corporate) {
             if (corporate.getOrganization().isEmpty()) {
                 errors.add("Для корпоративного контакта нужна организация");

@@ -15,7 +15,14 @@ public final class CorporateContact extends Contact implements Editable {
             String position,
             int extension
     ) {
-        super(name, phone, email, organization);
+        this(name, phone, email, organization, position, extension, "", false);
+    }
+
+    public CorporateContact(
+            String name, String phone, String email, String organization,
+            String position, int extension, String note, boolean favorite
+    ) {
+        super(name, phone, email, organization, note, favorite);
         this.position = position.strip();
         this.extension = extension;
     }

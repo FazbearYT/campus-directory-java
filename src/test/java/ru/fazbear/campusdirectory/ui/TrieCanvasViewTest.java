@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TableColumn;
@@ -65,6 +66,7 @@ class TrieCanvasViewTest {
             assertTrue(((javafx.scene.Node) field(result, "dataActions")).isDisabled());
             return result;
         });
+        assertTrue(answerDialog("Миграция контактов", ButtonType.OK).contains("Файл версии 1. Мигрировать до 3?"));
         waitForOperation(app);
         onFx(() -> {
             assertEquals(4, ((TableView<?>) field(app, "table")).getItems().size());
@@ -96,6 +98,7 @@ class TrieCanvasViewTest {
             invokeArchiveOperation(result, "startArchiveImport", serializer, file);
             return result;
         });
+        answerDialog("Миграция контактов", ButtonType.OK);
         String message = waitForMessageDialog("Ошибка");
         assertTrue(message.contains("Телефон"));
         onFx(() -> {
@@ -104,6 +107,47 @@ class TrieCanvasViewTest {
             assertNull(field(app, "activeTask"));
             return null;
         });
+    }
+
+    @Test
+    void decliningMigrationKeepsCurrentDirectory() throws Exception {
+        var file = temporary.resolve("contacts-v2.json");
+        try (var input = getClass().getResourceAsStream("/serialization/contacts-v2.json")) {
+            java.nio.file.Files.copy(input, file);
+        }
+        var app = onFx(() -> {
+            var result = new ContactDirectoryApp();
+            result.start(stage);
+            ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
+            invoke(result, "refreshAll");
+            invokeArchiveOperation(result, "startArchiveImport", new JsonContactSerializer(), file);
+            return result;
+        });
+        assertTrue(answerDialog("Миграция контактов", ButtonType.CANCEL).contains("Файл версии 2"));
+        waitForOperation(app);
+        assertEquals("Keep", onFx(() -> ((ContactDirectory) field(app, "directory")).getAll().getFirst().getName()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void exportWarnsAboutFieldsLostInTheSelectedVersion(int version) throws Exception {
+        var app = onFx(() -> {
+            var result = new ContactDirectoryApp();
+            result.start(stage);
+            return result;
+        });
+        var export = new FutureTask<Void>(() -> {
+            var action = ContactDirectoryApp.class.getDeclaredMethod("exportArchiveVersion", int.class);
+            action.setAccessible(true);
+            action.invoke(app, version);
+            return null;
+        });
+        Platform.runLater(export);
+        String confirmation = answerDialog("Экспорт с потерей полей", ButtonType.CANCEL);
+        export.get(10, TimeUnit.SECONDS);
+        assertTrue(confirmation.contains("v" + version));
+        assertTrue(confirmation.contains("«Избранное»"));
+        assertEquals(version == 1, confirmation.contains("«Заметка»"));
     }
 
     @ParameterizedTest
@@ -121,7 +165,10 @@ class TrieCanvasViewTest {
             ((TextField) field(result, "prefixField")).setText("Анна");
             invoke(result, "findContact");
             assertEquals(1, ((TableView<?>) field(result, "table")).getItems().size());
-            invokeArchiveOperation(result, "startArchiveExport", serializer, file);
+            var export = ContactDirectoryApp.class.getDeclaredMethod("startArchiveExport",
+                    Serializer.class, java.nio.file.Path.class, int.class);
+            export.setAccessible(true);
+            export.invoke(result, serializer, file, ContactArchive.CURRENT_VERSION);
             assertFalse(((javafx.scene.Node) field(result, "cancelOperationButton")).isVisible());
             return result;
         });
@@ -218,14 +265,18 @@ class TrieCanvasViewTest {
     }
 
     private static String waitForMessageDialog(String title) throws Exception {
+        return answerDialog(title, ButtonType.OK);
+    }
+
+    private static String answerDialog(String title, ButtonType answer) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < deadline) {
             String text = onFx(() -> {
                 for (var window : java.util.List.copyOf(javafx.stage.Window.getWindows())) {
                     if (window instanceof Stage dialog && title.equals(dialog.getTitle())
                             && dialog.getScene().getRoot() instanceof javafx.scene.control.DialogPane pane) {
-                        String message = pane.getContentText();
-                        ((javafx.scene.control.Button) pane.lookupButton(javafx.scene.control.ButtonType.OK)).fire();
+                        String message = pane.getHeaderText() + "\n" + pane.getContentText();
+                        ((javafx.scene.control.Button) pane.lookupButton(answer)).fire();
                         return message;
                     }
                 }

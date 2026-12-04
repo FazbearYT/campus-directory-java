@@ -10,6 +10,7 @@ import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
@@ -36,6 +37,8 @@ public final class ContactDialog {
     private final TextField organizationField = new TextField();
     private final TextField positionField = new TextField();
     private final TextField extensionField = new TextField();
+    private final TextField noteField = new TextField();
+    private final CheckBox favoriteBox = new CheckBox("Избранное");
     private final Label positionLabel = new Label("Должность:");
     private final Label extensionLabel = new Label("Внутренний номер:");
     private final Label errorLabel = new Label();
@@ -121,6 +124,8 @@ public final class ContactDialog {
         grid.addRow(4, new Label("Организация:"), organizationField);
         grid.addRow(5, positionLabel, positionField);
         grid.addRow(6, extensionLabel, extensionField);
+        grid.addRow(7, new Label("Заметка:"), noteField);
+        grid.add(favoriteBox, 1, 8);
 
         for (Node node : grid.getChildren()) {
             if (node instanceof TextField || node instanceof ComboBox<?>) {
@@ -137,6 +142,8 @@ public final class ContactDialog {
         phoneField.setText(contact.getPhone());
         emailField.setText(contact.getEmail());
         organizationField.setText(contact.getOrganization());
+        noteField.setText(contact.getNote());
+        favoriteBox.setSelected(contact.isFavorite());
         if (contact instanceof CorporateContact corporate) {
             positionField.setText(corporate.getPosition());
             extensionField.setText(Integer.toString(corporate.getExtension()));
@@ -177,7 +184,9 @@ public final class ContactDialog {
                     emailField.getText(),
                     organizationField.getText(),
                     positionField.getText(),
-                    extension
+                    extension,
+                    noteField.getText(),
+                    favoriteBox.isSelected()
             );
         }
 
@@ -185,7 +194,9 @@ public final class ContactDialog {
                 nameField.getText(),
                 phoneField.getText(),
                 emailField.getText(),
-                organizationField.getText()
+                organizationField.getText(),
+                noteField.getText(),
+                favoriteBox.isSelected()
         );
     }
 }

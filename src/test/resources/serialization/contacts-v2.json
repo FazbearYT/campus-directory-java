@@ -1,0 +1,6 @@
+{
+  "schema_version": 2,
+  "contacts": [
+    {"type":"PERSONAL","name":"Анна","phone":"123","email":"","organization":"","position":"","extension":0,"note":"Позвонить утром"}
+  ]
+}

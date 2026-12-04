@@ -4,7 +4,11 @@ import java.util.List;
 
 public final class PersonalContact extends Contact implements Editable {
     public PersonalContact(String name, String phone, String email, String organization) {
-        super(name, phone, email, organization);
+        this(name, phone, email, organization, "", false);
+    }
+
+    public PersonalContact(String name, String phone, String email, String organization, String note, boolean favorite) {
+        super(name, phone, email, organization, note, favorite);
     }
 
     @Override

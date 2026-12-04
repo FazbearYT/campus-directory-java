@@ -55,13 +55,64 @@ class ContactSerializerTest {
     @ParameterizedTest
     @MethodSource("serializers")
     void loadsIndependentReferenceFileWithEverySubtype(Serializer<ContactArchive> serializer) throws Exception {
-        assertEquals(ContactArchive.from(referenceContacts()), serializer.load(fixture("contacts." + serializer.format())));
+        ContactArchive legacy = serializer.load(fixture("contacts." + serializer.format()));
+        assertEquals(ContactArchive.from(referenceContacts()), legacy.migrateToCurrent());
+    }
+
+    @ParameterizedTest
+    @MethodSource("serializers")
+    void migratesV2WithoutLosingNote(Serializer<ContactArchive> serializer) throws Exception {
+        ContactArchive versionTwo = serializer.load(fixture("contacts-v2." + serializer.format()));
+        var expected = new PersonalContact("Анна", "123", "", "", "Позвонить утром", false);
+        assertEquals(ContactArchive.from(List.of(expected)), versionTwo.migrateToCurrent());
+    }
+
+    @ParameterizedTest
+    @MethodSource("serializers")
+    void downgradeToV2KeepsNoteAndDropsFavorite(Serializer<ContactArchive> serializer) throws Exception {
+        var contact = new PersonalContact("Анна", "123", "", "", "Позвонить утром", true);
+        Path file = temporary.resolve("export." + serializer.format());
+        serializer.save(ContactArchive.from(List.of(contact)).downgradeTo(2), file);
+        if ("json".equals(serializer.format())) {
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            assertEquals(mapper.readTree(fixture("contacts-v2.json").toFile()), mapper.readTree(file.toFile()));
+        } else {
+            assertArrayEquals(Files.readAllBytes(fixture("contacts-v2.bin")), Files.readAllBytes(file));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("serializers")
+    void downgradeToV1WritesLab3Schema(Serializer<ContactArchive> serializer) throws Exception {
+        var contacts = new java.util.ArrayList<>(referenceContacts());
+        contacts.set(0, new PersonalContact("Анна Ёлкина", "+7 900 100-20-30", "anna@example.org",
+                "", "Позвонить утром", true));
+        Path file = temporary.resolve("export." + serializer.format());
+        serializer.save(ContactArchive.from(contacts).downgradeTo(1), file);
+        if ("json".equals(serializer.format())) {
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            assertEquals(mapper.readTree(fixture("contacts.json").toFile()), mapper.readTree(file.toFile()));
+        } else {
+            assertArrayEquals(Files.readAllBytes(fixture("contacts.bin")), Files.readAllBytes(file));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("serializers")
+    void invalidNoteIsReportedDuringV2Import(Serializer<ContactArchive> serializer) throws Exception {
+        var contact = new PersonalContact("Анна", "123", "", "", "Первая\nВторая", false);
+        Path file = temporary.resolve("invalid-note." + serializer.format());
+        serializer.save(ContactArchive.from(List.of(contact)).downgradeTo(2), file);
+        var error = assertThrows(ContactValidationException.class, () -> new ContactFileService().load(
+                serializer, file, () -> false, completed -> { }));
+        assertTrue(error.getMessage().contains("Заметка"));
     }
 
     @ParameterizedTest
     @MethodSource("serializers")
     void roundtripPreservesEveryFieldOrderAndDuplicate(Serializer<ContactArchive> serializer) throws Exception {
         var contacts = new java.util.ArrayList<>(referenceContacts());
+        contacts.add(new EmergencyContact("Пожарная охрана", "101", "", "МЧС", "Круглосуточно", true));
         contacts.add(contacts.getFirst());
         ContactArchive archive = ContactArchive.from(contacts);
         Path file = temporary.resolve("roundtrip." + serializer.format());
@@ -201,19 +252,42 @@ class ContactSerializerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"missing-name", "null-name", "unknown-type", "fractional-extension"})
+    @ValueSource(strings = {"missing-name", "null-name", "unknown-type", "missing-extension", "fractional-extension"})
     void rejectsMalformedJsonContact(String mutation) throws Exception {
         String json = Files.readString(fixture("contacts.json"));
         json = switch (mutation) {
             case "missing-name" -> json.replace("\"name\":\"Анна Ёлкина\",", "");
             case "null-name" -> json.replace("\"name\":\"Анна Ёлкина\"", "\"name\":null");
             case "unknown-type" -> json.replace("PERSONAL", "UNKNOWN");
+            case "missing-extension" -> json.replace(",\"extension\":123", "");
             case "fractional-extension" -> json.replace("\"extension\":123", "\"extension\":1.5");
             default -> throw new AssertionError(mutation);
         };
         Path file = temporary.resolve("invalid.json");
         Files.writeString(file, json);
         assertThrows(IOException.class, () -> new JsonContactSerializer().load(file));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"note\":123", "\"note\":\"\"", "\"note\":\"\",\"favorite\":\"true\""})
+    void rejectsMalformedFieldsInV3Json(String fields) throws Exception {
+        Path file = temporary.resolve("invalid-v3.json");
+        Files.writeString(file, """
+                {"schema_version":3,"contacts":[{"type":"PERSONAL","name":"Анна","phone":"123",
+                "email":"","organization":"","position":"","extension":0,%s}]}
+                """.formatted(fields));
+        assertThrows(IOException.class, () -> new JsonContactSerializer().load(file));
+    }
+
+    @Test
+    void rejectsInvalidFavoriteByteInV3Binary() throws Exception {
+        Path file = temporary.resolve("invalid-v3.bin");
+        var serializer = new BinaryContactSerializer();
+        serializer.save(ContactArchive.from(List.of(new PersonalContact("Анна", "123", "", ""))), file);
+        byte[] bytes = Files.readAllBytes(file);
+        bytes[bytes.length - 1] = 2;
+        Files.write(file, bytes);
+        assertThrows(IOException.class, () -> serializer.load(file));
     }
 
     @ParameterizedTest
@@ -238,7 +312,7 @@ class ContactSerializerTest {
     @Test
     void archiveIsAnImmutableSnapshot() {
         var source = new java.util.ArrayList<>(ContactArchive.from(referenceContacts()).contacts());
-        var archive = new ContactArchive(1, source);
+        var archive = new ContactArchive(ContactArchive.CURRENT_VERSION, source);
         source.clear();
         assertEquals(4, archive.contacts().size());
         assertThrows(UnsupportedOperationException.class, () -> archive.contacts().clear());

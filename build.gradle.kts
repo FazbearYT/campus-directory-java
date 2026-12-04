@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.fazbear"
-version = "v3.0.0"
+version = "v4.0.0"
 
 repositories {
     mavenCentral()

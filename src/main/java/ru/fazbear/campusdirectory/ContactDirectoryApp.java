@@ -19,6 +19,7 @@ import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.SplitPane;
@@ -90,7 +91,7 @@ public final class ContactDirectoryApp extends Application {
         var title = new Label("Справочник контактов");
         title.setStyle("-fx-font-size: 24px; -fx-font-weight: bold;");
         var subtitle = new Label(
-                "Lab 3: сохранение и загрузка JSON и BIN, сравнение форматов"
+                "Лабораторная №4 · версии форматов JSON и BIN"
         );
         subtitle.setStyle("-fx-text-fill: #5f6368;");
         var header = new VBox(4, title, subtitle);
@@ -214,6 +215,8 @@ public final class ContactDirectoryApp extends Application {
         addColumn("Внутренний №", 100,
                 contact -> contact instanceof CorporateContact corporate
                         ? Integer.toString(corporate.getExtension()) : "");
+        addColumn("Заметка", 120, Contact::getNote);
+        addColumn("Избранное", 85, contact -> contact.isFavorite() ? "Да" : "");
         table.setPlaceholder(new Label("Контакты пока не добавлены"));
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
     }
@@ -493,6 +496,11 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void saveContacts() {
+        List<Contact> snapshot = directory.getAll();
+        if (snapshot.stream().anyMatch(contact -> !contact.getNote().isEmpty() || contact.isFavorite())
+                && !confirmFieldLoss("CSV", "«Заметка» и «Избранное»")) {
+            return;
+        }
         FileChooser chooser = csvChooser("Сохранить контакты в CSV");
         chooser.setInitialFileName("contacts.csv");
         File file = chooser.showSaveDialog(stage);
@@ -500,7 +508,6 @@ public final class ContactDirectoryApp extends Application {
             return;
         }
         csvDirectory = file.getParentFile();
-        List<Contact> snapshot = directory.getAll();
         var task = new Task<Void>() {
             @Override
             protected Void call() throws ContactCsvException {
@@ -525,18 +532,49 @@ public final class ContactDirectoryApp extends Application {
             return;
         }
         csvDirectory = file.getParentFile();
-        if (confirmReplacement("Импортировать новый набор?")) {
-            startArchiveImport(selectedSerializer(chooser), file.toPath());
-        }
+        startArchiveImport(selectedSerializer(chooser), file.toPath());
     }
 
     private void startArchiveImport(Serializer<ContactArchive> serializer, Path file) {
+        var task = new Task<ContactArchive>() {
+            @Override
+            protected ContactArchive call() throws IOException {
+                updateMessage("Чтение " + serializer.format().toUpperCase(Locale.ROOT) + "...");
+                updateProgress(-1, 1);
+                return serializer.load(file);
+            }
+        };
+        task.setOnSucceeded(event -> {
+            ContactArchive archive = task.getValue();
+            finishOperation();
+            boolean confirmed = archive.version() < ContactArchive.CURRENT_VERSION
+                    ? confirmMigration(archive.version())
+                    : confirmReplacement("Импортировать новый набор?");
+            if (confirmed) {
+                restoreArchive(archive);
+            }
+        });
+        configureTaskFailure(task, "Не удалось прочитать файл");
+        startTask(task, true);
+    }
+
+    private boolean confirmMigration(int version) {
+        var confirmation = new Alert(Alert.AlertType.CONFIRMATION);
+        confirmation.initOwner(stage);
+        confirmation.setTitle("Миграция контактов");
+        confirmation.setHeaderText("Файл версии %d. Мигрировать до %d?"
+                .formatted(version, ContactArchive.CURRENT_VERSION));
+        confirmation.setContentText("Импорт заменит текущий набор контактов.");
+        return confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
+    }
+
+    private void restoreArchive(ContactArchive archive) {
         var task = new Task<ContactDirectory>() {
             @Override
-            protected ContactDirectory call() throws IOException {
-                updateMessage("Импорт " + serializer.format().toUpperCase(Locale.ROOT) + "...");
+            protected ContactDirectory call() {
+                updateMessage("Восстановление контактов...");
                 updateProgress(-1, 1);
-                return new ContactFileService().load(serializer, file, this::isCancelled,
+                return new ContactFileService().restore(archive, this::isCancelled,
                         completed -> updateMessage("Построение Trie: " + completed));
             }
         };
@@ -551,24 +589,45 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void exportArchive() {
-        FileChooser chooser = archiveChooser("Экспорт контактов");
+        var versions = new ChoiceDialog<>(ContactArchive.CURRENT_VERSION, List.of(3, 2, 1));
+        versions.initOwner(stage);
+        versions.setTitle("Экспорт контактов");
+        versions.setHeaderText("Выберите версию схемы");
+        versions.showAndWait().ifPresent(this::exportArchiveVersion);
+    }
+
+    private void exportArchiveVersion(int version) {
+        if (version < ContactArchive.CURRENT_VERSION && !confirmFieldLoss("схему v" + version,
+                version == 1 ? "«Заметка» и «Избранное»" : "«Избранное»")) {
+            return;
+        }
+        FileChooser chooser = archiveChooser("Экспорт контактов · v" + version);
         chooser.setInitialFileName("contacts");
         File file = chooser.showSaveDialog(stage);
         if (file == null) {
             return;
         }
         csvDirectory = file.getParentFile();
-        startArchiveExport(selectedSerializer(chooser), file.toPath());
+        startArchiveExport(selectedSerializer(chooser), file.toPath(), version);
     }
 
-    private void startArchiveExport(Serializer<ContactArchive> serializer, Path file) {
+    private boolean confirmFieldLoss(String format, String fields) {
+        var confirmation = new Alert(Alert.AlertType.CONFIRMATION);
+        confirmation.initOwner(stage);
+        confirmation.setTitle("Экспорт с потерей полей");
+        confirmation.setHeaderText("Продолжить экспорт в " + format + "?");
+        confirmation.setContentText("В экспортированном файле будут потеряны поля: " + fields + ".");
+        return confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
+    }
+
+    private void startArchiveExport(Serializer<ContactArchive> serializer, Path file, int version) {
         List<Contact> snapshot = directory.getAll();
         var task = new Task<Void>() {
             @Override
             protected Void call() throws IOException {
                 updateMessage("Экспорт " + serializer.format().toUpperCase(Locale.ROOT) + "...");
                 updateProgress(-1, 1);
-                serializer.save(ContactArchive.from(snapshot), file);
+                serializer.save(ContactArchive.from(snapshot).downgradeTo(version), file);
                 return null;
             }
         };

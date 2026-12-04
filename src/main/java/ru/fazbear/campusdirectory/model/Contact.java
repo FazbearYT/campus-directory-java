@@ -7,12 +7,16 @@ public abstract class Contact {
     private final String phone;
     private final String email;
     private final String organization;
+    private final String note;
+    private final boolean favorite;
 
-    protected Contact(String name, String phone, String email, String organization) {
+    protected Contact(String name, String phone, String email, String organization, String note, boolean favorite) {
         this.name = name.strip();
         this.phone = phone.strip();
         this.email = email.strip();
         this.organization = organization.strip();
+        this.note = note;
+        this.favorite = favorite;
     }
 
     public abstract ContactType getType();
@@ -33,6 +37,14 @@ public abstract class Contact {
         return organization;
     }
 
+    public String getNote() {
+        return note;
+    }
+
+    public boolean isFavorite() {
+        return favorite;
+    }
+
     @Override
     public String toString() {
         return "%s: %s, %s".formatted(getType().getDisplayName(), name, phone);
@@ -50,11 +62,13 @@ public abstract class Contact {
         return name.equals(contact.name)
                 && phone.equals(contact.phone)
                 && email.equals(contact.email)
-                && organization.equals(contact.organization);
+                && organization.equals(contact.organization)
+                && note.equals(contact.note)
+                && favorite == contact.favorite;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, phone, email, organization);
+        return Objects.hash(name, phone, email, organization, note, favorite);
     }
 }
