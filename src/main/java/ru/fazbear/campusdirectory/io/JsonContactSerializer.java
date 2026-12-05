@@ -2,10 +2,7 @@ package ru.fazbear.campusdirectory.io;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.List;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -35,39 +32,16 @@ public final class JsonContactSerializer implements Serializer<ContactArchive> {
 
     @Override
     public void save(ContactArchive data, Path file) throws IOException {
-        JsonArchive archive = data.version() == 1
-                ? new JsonArchive(1, null, data.contacts())
-                : new JsonArchive(null, data.version(), data.contacts());
         AtomicFile.write(file, temporary -> mapper.writerWithDefaultPrettyPrinter()
-                .writeValue(temporary.toFile(), archive));
+                .writeValue(temporary.toFile(), data));
     }
 
     @Override
     public ContactArchive load(Path file) throws IOException {
-        JsonArchive archive = mapper.readValue(file.toFile(), JsonArchive.class);
+        ContactArchive archive = mapper.readValue(file.toFile(), ContactArchive.class);
         if (archive == null) {
             throw new IOException("Вместо архива указан null");
         }
-        Integer version = archive.schemaVersion() == null ? archive.version() : archive.schemaVersion();
-        if (version == null || archive.version() != null && archive.schemaVersion() != null) {
-            throw new IOException("В JSON должен быть один заголовок версии");
-        }
-        if (archive.contacts() == null || archive.contacts().contains(null)) {
-            throw new IOException("Некорректный список контактов");
-        }
-        try {
-            ContactArchive result = new ContactArchive(version, archive.contacts());
-            if (archive.version() != null && version != 1) {
-                throw new IOException("Для версии " + version + " требуется заголовок schema_version");
-            }
-            return result;
-        } catch (IllegalArgumentException error) {
-            throw new IOException(error.getMessage(), error);
-        }
-    }
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private record JsonArchive(Integer version, @JsonProperty("schema_version") Integer schemaVersion,
-                               List<ContactData> contacts) {
+        return archive;
     }
 }
