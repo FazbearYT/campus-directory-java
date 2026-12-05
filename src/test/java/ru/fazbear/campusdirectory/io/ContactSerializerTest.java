@@ -20,6 +20,7 @@ import ru.fazbear.campusdirectory.model.CorporateContact;
 import ru.fazbear.campusdirectory.model.EmergencyContact;
 import ru.fazbear.campusdirectory.model.PersonalContact;
 import ru.fazbear.campusdirectory.service.ContactFileService;
+import ru.fazbear.campusdirectory.service.ContactGenerator;
 import ru.fazbear.campusdirectory.service.ContactValidationException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -33,6 +34,25 @@ class ContactSerializerTest {
 
     static Stream<Serializer<ContactArchive>> serializers() {
         return Stream.of(new JsonContactSerializer(), new BinaryContactSerializer());
+    }
+
+    @ParameterizedTest
+    @MethodSource("serializers")
+    void exportsGeneratedDataForEachSchema(Serializer<ContactArchive> serializer) throws IOException {
+        var generator = new ContactGenerator();
+        for (int version = 1; version <= ContactArchive.CURRENT_VERSION; version++) {
+            var generated = generator.generate(2, version, () -> false, completed -> { });
+            var archive = ContactArchive.from(List.of(generated)).downgradeTo(version);
+            Path file = temporary.resolve("generated-v" + version + "." + serializer.format());
+            serializer.save(archive, file);
+            var loaded = serializer.load(file);
+            assertEquals(version, loaded.version());
+            assertEquals(version == 1 ? null : "Позвонить утром", loaded.contacts().getFirst().note());
+            assertEquals(version == 3 ? Boolean.TRUE : null, loaded.contacts().getFirst().favorite());
+            assertEquals(version == 3 ? Boolean.FALSE : null, loaded.contacts().getLast().favorite());
+            assertEquals(version >= 2 ? "Позвонить утром" : "", generated[0].getNote());
+            assertEquals(version >= 3, generated[0].isFavorite());
+        }
     }
 
     private List<Contact> referenceContacts() {

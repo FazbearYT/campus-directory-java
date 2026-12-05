@@ -4,16 +4,20 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.Pane;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 
 import org.junit.jupiter.api.AfterAll;
@@ -47,6 +51,33 @@ class TrieCanvasViewTest {
 
     @TempDir
     java.nio.file.Path temporary;
+
+    @ParameterizedTest
+    @ValueSource(ints = {2, 3})
+    void generationDialogUsesSelectedSchema(int version) throws Exception {
+        var app = onFx(() -> {
+            var result = new ContactDirectoryApp();
+            result.start(stage);
+            return result;
+        });
+        var generation = new FutureTask<Void>(() -> {
+            invoke(app, "generateContacts");
+            return null;
+        });
+        Platform.runLater(generation);
+        answerDialog("Генерация набора данных", ButtonType.OK, pane -> {
+            var form = (VBox) pane.getContent();
+            ((TextField) form.getChildren().get(1)).setText("1");
+            var choices = (ComboBox<?>) form.getChildren().get(3);
+            assertEquals(ContactArchive.CURRENT_VERSION, choices.getValue());
+            choices.getSelectionModel().select(choices.getItems().indexOf(version));
+        });
+        generation.get(10, TimeUnit.SECONDS);
+        assertTrue(waitForMessageDialog("Готово").contains("Создано контактов: 1"));
+        Contact generated = onFx(() -> ((ContactDirectory) field(app, "directory")).getAll().getFirst());
+        assertEquals("Позвонить утром", generated.getNote());
+        assertEquals(version == 3, generated.isFavorite());
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"json", "bin"})
@@ -269,13 +300,18 @@ class TrieCanvasViewTest {
     }
 
     private static String answerDialog(String title, ButtonType answer) throws Exception {
+        return answerDialog(title, answer, pane -> { });
+    }
+
+    private static String answerDialog(String title, ButtonType answer, Consumer<DialogPane> prepare) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < deadline) {
             String text = onFx(() -> {
                 for (var window : java.util.List.copyOf(javafx.stage.Window.getWindows())) {
                     if (window instanceof Stage dialog && title.equals(dialog.getTitle())
-                            && dialog.getScene().getRoot() instanceof javafx.scene.control.DialogPane pane) {
+                            && dialog.getScene().getRoot() instanceof DialogPane pane) {
                         String message = pane.getHeaderText() + "\n" + pane.getContentText();
+                        prepare.accept(pane);
                         ((javafx.scene.control.Button) pane.lookupButton(answer)).fire();
                         return message;
                     }

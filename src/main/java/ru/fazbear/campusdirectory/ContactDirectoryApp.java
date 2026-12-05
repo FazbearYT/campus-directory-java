@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 import javafx.application.Application;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
+import javafx.collections.FXCollections;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -20,6 +21,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ChoiceDialog;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.SplitPane;
@@ -27,7 +30,6 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
-import javafx.scene.control.TextInputDialog;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.FlowPane;
@@ -63,6 +65,7 @@ public final class ContactDirectoryApp extends Application {
     private static final int VISUALIZATION_NODE_LIMIT = 500;
     private static final int VISUALIZATION_DEPTH_LIMIT = 128;
     private static final int MAXIMUM_GENERATED_CONTACTS = 100_000;
+    private static final List<Integer> SCHEMA_VERSIONS = List.of(3, 2, 1);
 
     private ContactDirectory directory = new ContactDirectory();
     private final ContactCsvService csvService = new ContactCsvService();
@@ -299,15 +302,22 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void generateContacts() {
-        var dialog = new TextInputDialog("1000");
+        var countField = new TextField("1000");
+        var versions = new ComboBox<>(FXCollections.observableArrayList(SCHEMA_VERSIONS));
+        versions.setValue(ContactArchive.CURRENT_VERSION);
+        var form = new VBox(8, new Label("Количество контактов (1–" + MAXIMUM_GENERATED_CONTACTS + ")"),
+                countField, new Label("Версия схемы"), versions);
+        var dialog = new Dialog<ButtonType>();
         dialog.initOwner(stage);
         dialog.setTitle("Генерация набора данных");
-        dialog.setHeaderText("Количество генерируемых контактов");
-        dialog.setContentText("От 1 до " + MAXIMUM_GENERATED_CONTACTS + ":");
-        dialog.showAndWait().ifPresent(value -> parseGenerationCount(value));
+        dialog.getDialogPane().setContent(form);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+            parseGenerationCount(countField.getText(), versions.getValue());
+        }
     }
 
-    private void parseGenerationCount(String value) {
+    private void parseGenerationCount(String value, int schemaVersion) {
         int count;
         try {
             count = Integer.parseInt(value.strip());
@@ -320,7 +330,7 @@ public final class ContactDirectoryApp extends Application {
             return;
         }
         if (confirmReplacement("Сгенерировать новый набор?")) {
-            startGeneration(count);
+            startGeneration(count, schemaVersion);
         }
     }
 
@@ -337,13 +347,14 @@ public final class ContactDirectoryApp extends Application {
         return confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
     }
 
-    private void startGeneration(int count) {
+    private void startGeneration(int count, int schemaVersion) {
         var task = new Task<ContactDirectory>() {
             @Override
             protected ContactDirectory call() {
                 updateMessage("Генерация контактов...");
                 Contact[] generated = generator.generate(
                         count,
+                        schemaVersion,
                         this::isCancelled,
                         completed -> updateProgress(completed, count * 2L)
                 );
@@ -589,7 +600,7 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void exportArchive() {
-        var versions = new ChoiceDialog<>(ContactArchive.CURRENT_VERSION, List.of(3, 2, 1));
+        var versions = new ChoiceDialog<>(ContactArchive.CURRENT_VERSION, SCHEMA_VERSIONS);
         versions.initOwner(stage);
         versions.setTitle("Экспорт контактов");
         versions.setHeaderText("Выберите версию схемы");

@@ -39,20 +39,29 @@ public final class ContactGenerator {
     private static final String[] POSITIONS = {
             "Инженер", "Аналитик", "Методист", "Разработчик"
     };
+    private static final String[] NOTES = {
+            "Позвонить утром", "Связаться по почте", "Уточнить время встречи"
+    };
 
     public Contact[] generate(int count) {
         return generate(count, () -> false, completed -> { });
     }
 
     public Contact[] generate(int count, BooleanSupplier cancelled, IntConsumer progress) {
-        return generate(count, cancelled, progress, false);
+        return generate(count, 1, cancelled, progress);
+    }
+
+    public Contact[] generate(int count, int schemaVersion, BooleanSupplier cancelled, IntConsumer progress) {
+        return generate(count, schemaVersion, cancelled, progress, false);
     }
 
     public Contact[] generateForBenchmark(int count, BooleanSupplier cancelled) {
-        return generate(count, cancelled, completed -> { }, true);
+        return generate(count, 1, cancelled, completed -> { }, true);
     }
 
-    private Contact[] generate(int count, BooleanSupplier cancelled, IntConsumer progress, boolean uniqueNames) {
+    private Contact[] generate(
+            int count, int schemaVersion, BooleanSupplier cancelled, IntConsumer progress, boolean uniqueNames
+    ) {
         if (count < 0) {
             throw new IllegalArgumentException("Количество контактов не может быть отрицательным");
         }
@@ -63,7 +72,7 @@ public final class ContactGenerator {
             if (cancelled.getAsBoolean()) {
                 throw new CancellationException("Генерация отменена");
             }
-            contacts[index] = createContact(index, random, uniqueNames);
+            contacts[index] = createContact(index, random, uniqueNames, schemaVersion);
             if ((index + 1) % 100 == 0 || index + 1 == count) {
                 progress.accept(index + 1);
             }
@@ -74,7 +83,7 @@ public final class ContactGenerator {
         return contacts;
     }
 
-    private Contact createContact(int index, Random random, boolean uniqueNames) {
+    private Contact createContact(int index, Random random, boolean uniqueNames, int schemaVersion) {
         boolean female = random.nextBoolean();
         String[] firstNames = female ? FEMALE_NAMES : MALE_NAMES;
         int nameIndex = random.nextInt(100) < FREQUENT_NAME_PERCENT
@@ -92,6 +101,8 @@ public final class ContactGenerator {
                 (index / 100_000) % 100
         );
         String email = String.format(Locale.ROOT, "contact%06d@example.com", index + 1);
+        String note = schemaVersion >= 2 ? NOTES[index % NOTES.length] : "";
+        boolean favorite = schemaVersion >= 3 && index % 2 == 0;
 
         if (index % 3 == 0) {
             return new CorporateContact(
@@ -100,9 +111,11 @@ public final class ContactGenerator {
                     email,
                     ORGANIZATIONS[random.nextInt(ORGANIZATIONS.length)],
                     POSITIONS[random.nextInt(POSITIONS.length)],
-                    index % 999_999 + 1
+                    index % 999_999 + 1,
+                    note,
+                    favorite
             );
         }
-        return new PersonalContact(name, phone, email, "");
+        return new PersonalContact(name, phone, email, "", note, favorite);
     }
 }
