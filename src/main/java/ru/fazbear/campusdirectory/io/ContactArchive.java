@@ -2,9 +2,14 @@ package ru.fazbear.campusdirectory.io;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import ru.fazbear.campusdirectory.model.Contact;
 
-public record ContactArchive(int version, List<ContactData> contacts) {
+public record ContactArchive(
+        @JsonProperty(value = "schema_version", required = true) int version,
+        List<ContactData> contacts
+) {
     public static final int CURRENT_VERSION = 1;
 
     public ContactArchive {

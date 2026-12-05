@@ -189,10 +189,10 @@ class ContactSerializerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "null", "{}", "{\"version\":1}", "{\"version\":1,\"contacts\":null}",
-            "{\"version\":1,\"contacts\":[null]}", "{\"version\":1,\"contacts\":[],\"extra\":0}",
-            "{\"version\":1,\"version\":1,\"contacts\":[]}", "{\"version\":\"1\",\"contacts\":[]}",
-            "{\"version\":1.5,\"contacts\":[]}", "{\"version\":null,\"contacts\":[]}"
+            "null", "{}", "{\"contacts\":[]}", "{\"version\":1,\"contacts\":[]}", "{\"schema_version\":1}", "{\"schema_version\":1,\"contacts\":null}",
+            "{\"schema_version\":1,\"contacts\":[null]}", "{\"schema_version\":1,\"contacts\":[],\"extra\":0}",
+            "{\"schema_version\":1,\"schema_version\":1,\"contacts\":[]}", "{\"schema_version\":\"1\",\"contacts\":[]}",
+            "{\"schema_version\":1.5,\"contacts\":[]}", "{\"schema_version\":null,\"contacts\":[]}"
     })
     void rejectsInvalidJsonEnvelope(String contents) throws Exception {
         Path file = temporary.resolve("invalid.json");
