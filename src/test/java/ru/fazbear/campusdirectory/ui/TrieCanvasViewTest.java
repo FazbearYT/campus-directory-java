@@ -2,6 +2,7 @@ package ru.fazbear.campusdirectory.ui;
 
 import java.net.URI;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -265,7 +266,7 @@ class TrieCanvasViewTest {
                     if (!release.await(10, TimeUnit.SECONDS)) {
                         throw new java.io.IOException("Ожидание отмены истекло");
                     }
-                    return ContactArchive.from(java.util.List.of(new PersonalContact("Late", "456", "", "")));
+                    return ContactArchive.from(List.of(new PersonalContact("Late", "456", "", "")));
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     throw new java.io.IOException(error);
@@ -619,6 +620,34 @@ class TrieCanvasViewTest {
     }
 
     @Test
+    void failedRefreshKeepsTableAndAllowsReconnection() throws Exception {
+        var temporaryServer = (ServletWebServerApplicationContext) new SpringApplicationBuilder(DirectoryServer.class)
+                .headless(false).run("--server.port=0");
+        int port = temporaryServer.getWebServer().getPort();
+        try (var remote = new HttpApiClient(URI.create("http://127.0.0.1:" + port))) {
+            var app = runOnFxThreadAndWait(() -> {
+                var window = new ContactDirectoryApp();
+                window.start(stage, remote);
+                return window;
+            });
+            try (temporaryServer) {
+                remote.create(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
+                search(app, "", "refreshAll");
+                assertEquals(List.of("Анна"), names(app));
+            }
+            search(app, "", "refreshAll");
+            assertTrue(waitForMessageDialog("Ошибка").contains("Нет соединения"));
+            assertEquals(List.of("Анна"), names(app));
+            try (var restarted = new SpringApplicationBuilder(DirectoryServer.class)
+                    .headless(false).run("--server.port=" + port)) {
+                restarted.getBean(ContactDirectory.class).add(new PersonalContact("Вера", "456", "", ""));
+                search(app, "", "refreshAll");
+                assertEquals(List.of("Вера"), names(app));
+            }
+        }
+    }
+
+    @Test
     void refreshButtonReadsNewContactsFromServer() throws Exception {
         var app = openWindow();
         directory.add(new PersonalContact("Анна", "123", "", ""));
@@ -632,7 +661,7 @@ class TrieCanvasViewTest {
             return null;
         });
         waitForOperation(app);
-        assertEquals(java.util.List.of("Анна"), names(app));
+        assertEquals(List.of("Анна"), names(app));
     }
 
     @Test
@@ -652,7 +681,7 @@ class TrieCanvasViewTest {
                 while (names(app).isEmpty() && System.nanoTime() < deadline) {
                     Thread.sleep(50);
                 }
-                assertEquals(java.util.List.of("Анна"), names(app));
+                assertEquals(List.of("Анна"), names(app));
                 runOnFxThreadAndWait(() -> {
                     var view = (TrieCanvasView) field(app, "trieView");
                     var root = (ru.fazbear.campusdirectory.trie.TrieNodeSnapshot) field(view, "displayedRoot");
@@ -665,9 +694,9 @@ class TrieCanvasViewTest {
         }
     }
 
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     void clearServer() {
-        directory.replaceAll(java.util.List.of());
+        directory.replaceAll(List.of());
     }
 
     private static ContactDirectoryApp openWindow() throws Exception {
@@ -678,7 +707,7 @@ class TrieCanvasViewTest {
         });
     }
 
-    private static java.util.List<String> names(ContactDirectoryApp app) throws Exception {
+    private static List<String> names(ContactDirectoryApp app) throws Exception {
         return runOnFxThreadAndWait(() -> ((TableView<?>) field(app, "table")).getItems().stream()
                 .map(item -> ((ContactDto) item).name()).toList());
     }

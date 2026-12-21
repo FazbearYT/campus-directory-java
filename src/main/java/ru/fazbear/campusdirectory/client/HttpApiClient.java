@@ -143,7 +143,8 @@ public final class HttpApiClient implements ApiClient {
         if (response.statusCode() >= 300) {
             String detail = "Ошибка запроса";
             if (response.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json")) {
-                detail = json.readTree(response.body()).path("detail").asText(detail);
+                detail = readJson(response.body(), com.fasterxml.jackson.databind.JsonNode.class)
+                        .path("detail").asText(detail);
             }
             throw new IOException("HTTP " + response.statusCode() + ": " + detail);
         }

@@ -22,10 +22,14 @@ public class ContactController {
         this.directory = directory;
     }
 
+    private ContactDto toDto(ContactDirectory.Entry entry) {
+        return ContactDto.from(entry.id(), entry.contact());
+    }
+
     @GetMapping
     public List<ContactDto> list(@ModelAttribute ContactFilter filter) {
         var entries = filter.name() == null ? directory.entries() : directory.findEntriesByName(filter.name());
-        return Arrays.stream(entries).map(ContactDto::from).filter(filter::matches).toList();
+        return Arrays.stream(entries).map(this::toDto).filter(filter::matches).toList();
     }
 
     @GetMapping("/tree")
@@ -40,7 +44,7 @@ public class ContactController {
 
     @GetMapping("/{id}")
     public ContactDto get(@PathVariable long id) {
-        return ContactDto.from(directory.findById(id));
+        return toDto(directory.findById(id));
     }
 
     @PostMapping
@@ -48,7 +52,7 @@ public class ContactController {
         if (request.id() != null) {
             throw new ContactConflictException("При создании контакта номер назначает сервер");
         }
-        ContactDto created = ContactDto.from(directory.add(request.toContact()));
+        ContactDto created = toDto(directory.add(request.toContact()));
         return ResponseEntity.created(URI.create("/api/contacts/" + created.id())).body(created);
     }
 
@@ -57,7 +61,7 @@ public class ContactController {
         if (request.id() != null && request.id() != id) {
             throw new ContactConflictException("Номера контакта в адресе и теле запроса различаются");
         }
-        return ContactDto.from(directory.updateById(id, request.toContact()));
+        return toDto(directory.updateById(id, request.toContact()));
     }
 
     @DeleteMapping("/{id}")
@@ -68,7 +72,7 @@ public class ContactController {
 
     @GetMapping("/search")
     public List<ContactDto> search(@RequestParam String prefix) {
-        return Arrays.stream(directory.findByPrefix(prefix)).map(ContactDto::from).toList();
+        return Arrays.stream(directory.findByPrefix(prefix)).map(this::toDto).toList();
     }
 
     @GetMapping("/count")

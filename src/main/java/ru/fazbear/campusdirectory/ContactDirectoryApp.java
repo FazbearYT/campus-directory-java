@@ -13,12 +13,12 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import javafx.application.Application;
-import javafx.concurrent.ScheduledService;
-import javafx.util.Duration;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
+import javafx.concurrent.ScheduledService;
 import javafx.concurrent.Task;
+import javafx.concurrent.Worker;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
@@ -42,6 +42,8 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import javafx.stage.Window;
+import javafx.util.Duration;
 
 import ru.fazbear.campusdirectory.api.ContactDto;
 import ru.fazbear.campusdirectory.client.ApiClient;
@@ -129,15 +131,13 @@ public final class ContactDirectoryApp extends Application {
     private void watchServerChanges() {
         changes.setDelay(UPDATE_INTERVAL);
         changes.setPeriod(UPDATE_INTERVAL);
+        changes.setRestartOnFailure(false);
         changes.setOnSucceeded(event -> {
-            if (activeTask == null && changes.getValue() != revision && javafx.stage.Window.getWindows().size() == 1) {
+            if (activeTask == null && changes.getValue() != revision && Window.getWindows().size() == 1) {
                 refreshAll();
             }
         });
-        changes.setOnFailed(event -> {
-            statusLabel.setText(changes.getException().getMessage());
-            changes.cancel();
-        });
+        changes.setOnFailed(event -> statusLabel.setText(changes.getException().getMessage()));
         changes.start();
     }
 
@@ -208,14 +208,10 @@ public final class ContactDirectoryApp extends Application {
         Button formatsButton = new Button("Сравнить форматы");
 
         addButton.setDefaultButton(true);
-        editButton.disableProperty().bind(Bindings.createBooleanBinding(
-                () -> !canEditSelection(),
-                table.getSelectionModel().selectedItemProperty()
-        ));
-        deleteButton.disableProperty().bind(Bindings.createBooleanBinding(
-                () -> !canEditSelection(),
-                table.getSelectionModel().selectedItemProperty()
-        ));
+        var readOnly = Bindings.createBooleanBinding(() -> !canEditSelection(),
+                table.getSelectionModel().selectedItemProperty());
+        editButton.disableProperty().bind(readOnly);
+        deleteButton.disableProperty().bind(readOnly);
 
         addButton.setOnAction(event -> addContact());
         editButton.setOnAction(event -> editContact());
@@ -305,10 +301,13 @@ public final class ContactDirectoryApp extends Application {
 
     private void editContact() {
         long id = table.getSelectionModel().getSelectedItem().id();
-        runRequest("Получение контакта", () -> api.findById(id), current ->
-                ContactDialog.showEdit(stage, current.toContact(), this::validateForm).ifPresent(contact ->
-                        runRequest("Изменение контакта", () -> api.update(ContactDto.from(id, contact)),
-                                saved -> refreshAndSelect(saved.id()))));
+        runRequest("Получение контакта", () -> api.findById(id), this::showEditDialog);
+    }
+
+    private void showEditDialog(ContactDto current) {
+        ContactDialog.showEdit(stage, current.toContact(), this::validateForm).ifPresent(contact ->
+                runRequest("Изменение контакта", () -> api.update(ContactDto.from(current.id(), contact)),
+                        saved -> refreshAndSelect(saved.id())));
     }
 
     private void deleteContact() {
@@ -818,7 +817,7 @@ public final class ContactDirectoryApp extends Application {
             if (selectedId != null) {
                 selectContact(selectedId);
             }
-            if (changes.getState() == javafx.concurrent.Worker.State.CANCELLED) {
+            if (changes.getState() == Worker.State.FAILED) {
                 changes.restart();
             }
         });
