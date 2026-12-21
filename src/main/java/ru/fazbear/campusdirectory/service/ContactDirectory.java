@@ -3,13 +3,14 @@ package ru.fazbear.campusdirectory.service;
 import java.util.Arrays;
 import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 
 import org.springframework.stereotype.Service;
 
+import ru.fazbear.campusdirectory.io.ContactArchive;
 import ru.fazbear.campusdirectory.model.Contact;
 import ru.fazbear.campusdirectory.model.ContactValidator;
 import ru.fazbear.campusdirectory.model.Editable;
@@ -146,6 +147,11 @@ public final class ContactDirectory {
 
     public synchronized TrieNodeSnapshot getTrieSnapshot(int maximumNodes, int maximumDepth) {
         return contacts.snapshot(maximumNodes, maximumDepth);
+    }
+
+    public void importArchive(ContactArchive archive, BooleanSupplier cancelled, IntConsumer progress) {
+        replaceAll(archive.migrateToCurrent().contacts().stream().map(data -> data.toContact()).toList(),
+                cancelled, progress);
     }
 
     public void replaceAll(List<Contact> loadedContacts) {

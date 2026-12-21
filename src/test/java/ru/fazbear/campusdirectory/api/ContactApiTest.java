@@ -1,0 +1,185 @@
+package ru.fazbear.campusdirectory.api;
+
+import java.net.URI;
+import java.net.http.*;
+import java.util.List;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+
+import ru.fazbear.campusdirectory.DirectoryServer;
+import ru.fazbear.campusdirectory.model.EmergencyContact;
+import ru.fazbear.campusdirectory.service.ContactDirectory;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ContactApiTest {
+    private static final String CONTACTS = "/api/contacts";
+    private static final String ANNA = """
+            {"type":"PERSONAL","name":"Анна","phone":"123"}
+            """;
+    private static final HttpClient http = HttpClient.newHttpClient();
+    private static final ObjectMapper json = new ObjectMapper();
+    private static ServletWebServerApplicationContext server;
+    private static ContactDirectory directory;
+    private static URI address;
+
+    @BeforeAll
+    static void startServer() {
+        server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(DirectoryServer.class)
+                .headless(false).run("--server.port=0");
+        address = URI.create("http://127.0.0.1:" + server.getWebServer().getPort());
+        directory = server.getBean(ContactDirectory.class);
+    }
+
+    @AfterAll
+    static void stopServer() {
+        server.close();
+        http.close();
+    }
+
+    @BeforeEach
+    void clearDirectory() {
+        directory.replaceAll(List.of());
+    }
+
+    private HttpResponse<byte[]> send(String method, String path, byte[] body) throws Exception {
+        var request = HttpRequest.newBuilder(address.resolve(path))
+                .header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofByteArray(body)).build();
+        return http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private JsonNode get(String path) throws Exception {
+        var response = send("GET", path, new byte[0]);
+        assertEquals(200, response.statusCode(), new String(response.body(), UTF_8));
+        return json.readTree(response.body());
+    }
+
+    private String create(String body) throws Exception {
+        var response = send("POST", CONTACTS, body.getBytes(UTF_8));
+        assertEquals(201, response.statusCode(), new String(response.body(), UTF_8));
+        return response.headers().firstValue("Location").orElseThrow();
+    }
+
+    private JsonNode checkProblem(int status, HttpResponse<byte[]> response) throws Exception {
+        assertEquals(status, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("application/problem+json"));
+        JsonNode problem = json.readTree(response.body());
+        assertEquals(status, problem.get("status").asInt());
+        return problem;
+    }
+
+    @Test
+    void locationPointsToNewContact() throws Exception {
+        assertEquals("Анна", get(create(ANNA)).get("name").asText());
+    }
+
+    @Test
+    void renameKeepsIdAndLeavesNamesakeAlone() throws Exception {
+        String first = create(ANNA);
+        String second = create(ANNA.replace("123", "456"));
+        var result = send("PUT", second, ANNA.replace("Анна", "Вера").getBytes(UTF_8));
+        assertEquals(200, result.statusCode());
+        assertEquals("Вера", get(second).get("name").asText());
+        assertEquals("Анна", get(first).get("name").asText());
+    }
+
+    @Test
+    void filtersBySeveralFields() throws Exception {
+        create(ANNA);
+        create(ANNA.replace("123", "456"));
+        assertEquals(1, get(CONTACTS + "?name=анна&phone=456&favorite=false").size());
+    }
+
+    @Test
+    void searchIncludesLongerNames() throws Exception {
+        create(ANNA);
+        create(ANNA.replace("Анна", "Аннабель"));
+        assertEquals(2, get(CONTACTS + "/search?prefix=Анна").size());
+    }
+
+    @Test
+    void countUsesPrefix() throws Exception {
+        create(ANNA);
+        create(ANNA.replace("Анна", "Вера"));
+        assertEquals(1, get(CONTACTS + "/count?prefix=ан").asInt());
+    }
+
+    @Test
+    void deletedContactIsNotFound() throws Exception {
+        String location = create(ANNA);
+        assertEquals(204, send("DELETE", location, new byte[0]).statusCode());
+        checkProblem(404, send("GET", location, new byte[0]));
+    }
+
+    @Test
+    void legacyArchiveMigratesOnImport() throws Exception {
+        try (var file = getClass().getResourceAsStream("/serialization/contacts.json")) {
+            assertEquals(204, send("POST", "/api/import", file.readAllBytes()).statusCode());
+        }
+        JsonNode contact = get(CONTACTS + "?type=CORPORATE&extension=123").get(0);
+        assertEquals("", contact.get("note").asText());
+        assertFalse(contact.get("favorite").asBoolean());
+    }
+
+    @Test
+    void invalidFilterReturnsProblem() throws Exception {
+        checkProblem(400, send("GET", CONTACTS + "?extension=abc", new byte[0]));
+    }
+
+    @Test
+    void brokenImportPreservesDirectory() throws Exception {
+        String location = create(ANNA);
+        checkProblem(400, send("POST", "/api/import", "{".getBytes(UTF_8)));
+        assertEquals("Анна", get(location).get("name").asText());
+    }
+
+    @Test
+    void repeatedIdIsAConflict() throws Exception {
+        String location = create(ANNA);
+        checkProblem(409, send("POST", CONTACTS, json.writeValueAsBytes(get(location))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{", "{\"type\":\"PERSONAL\",\"name\":\" \",\"phone\":\"123\"}"})
+    void invalidInputReturnsProblem(String body) throws Exception {
+        checkProblem(400, send("POST", CONTACTS, body.getBytes(UTF_8)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PUT", "DELETE"})
+    void emergencyContactIsReadOnly(String method) throws Exception {
+        directory.replaceAll(List.of(new EmergencyContact("Дежурный", "112", "", "НГТУ")));
+        String location = CONTACTS + "/" + get(CONTACTS).get(0).get("id").asLong();
+        checkProblem(422, send(method, location, ANNA.getBytes(UTF_8)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"json", "bin"})
+    void exportCanBeImported(String format) throws Exception {
+        create(ANNA);
+        var archive = send("POST", "/api/export?format=" + format, new byte[0]);
+        assertEquals(200, archive.statusCode());
+        clearDirectory();
+        assertEquals(204, send("POST", "/api/import?format=" + format, archive.body()).statusCode());
+        assertEquals("Анна", get(CONTACTS).get(0).get("name").asText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"json", "bin"})
+    void futureVersionPreservesData(String format) throws Exception {
+        String location = create(ANNA);
+        try (var file = getClass().getResourceAsStream("/serialization/future." + format)) {
+            var response = send("POST", "/api/import?format=" + format, file.readAllBytes());
+            assertEquals("VERSION_TOO_NEW", checkProblem(400, response).get("code").asText());
+        }
+        assertEquals("Анна", get(location).get("name").asText());
+    }
+}

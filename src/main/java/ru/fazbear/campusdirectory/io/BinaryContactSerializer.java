@@ -1,15 +1,13 @@
 package ru.fazbear.campusdirectory.io;
 
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 
 import ru.fazbear.campusdirectory.model.ContactType;
@@ -23,34 +21,34 @@ public final class BinaryContactSerializer implements Serializer<ContactArchive>
     }
 
     @Override
-    public void save(ContactArchive data, Path file) throws IOException {
-        AtomicFile.write(file, temporary -> {
-            try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temporary)))) {
-                output.writeInt(MAGIC);
-                output.writeInt(data.version());
-                output.writeInt(data.contacts().size());
-                for (ContactData contact : data.contacts()) {
-                    writeString(output, contact.type().name());
-                    writeString(output, contact.name());
-                    writeString(output, contact.phone());
-                    writeString(output, contact.email());
-                    writeString(output, contact.organization());
-                    writeString(output, contact.position());
-                    output.writeInt(contact.extension());
-                    if (data.version() >= 2) {
-                        writeString(output, contact.note());
-                    }
-                    if (data.version() >= 3) {
-                        output.writeBoolean(contact.favorite());
-                    }
+    public byte[] serialize(ContactArchive data) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var output = new DataOutputStream(bytes)) {
+            output.writeInt(MAGIC);
+            output.writeInt(data.version());
+            output.writeInt(data.contacts().size());
+            for (ContactData contact : data.contacts()) {
+                writeString(output, contact.type().name());
+                writeString(output, contact.name());
+                writeString(output, contact.phone());
+                writeString(output, contact.email());
+                writeString(output, contact.organization());
+                writeString(output, contact.position());
+                output.writeInt(contact.extension());
+                if (data.version() >= 2) {
+                    writeString(output, contact.note());
+                }
+                if (data.version() >= 3) {
+                    output.writeBoolean(contact.favorite());
                 }
             }
-        });
+        }
+        return bytes.toByteArray();
     }
 
     @Override
-    public ContactArchive load(Path file) throws IOException {
-        try (var input = new DataInputStream(new ByteArrayInputStream(Files.readAllBytes(file)))) {
+    public ContactArchive deserialize(byte[] bytes) throws IOException {
+        try (var input = new DataInputStream(new ByteArrayInputStream(bytes))) {
             if (input.readInt() != MAGIC) {
                 throw new IOException("Неверная сигнатура бинарного файла");
             }

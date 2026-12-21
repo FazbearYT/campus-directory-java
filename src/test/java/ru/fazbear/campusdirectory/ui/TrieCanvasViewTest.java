@@ -1,5 +1,9 @@
 package ru.fazbear.campusdirectory.ui;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -28,6 +32,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+
+import ru.fazbear.campusdirectory.DirectoryServer;
 import ru.fazbear.campusdirectory.model.Contact;
 import ru.fazbear.campusdirectory.model.PersonalContact;
 import ru.fazbear.campusdirectory.ContactDirectoryApp;
@@ -237,17 +245,18 @@ class TrieCanvasViewTest {
         var reading = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var finished = new CountDownLatch(1);
+        java.nio.file.Files.createFile(temporary.resolve("cancel.json"));
         var serializer = new Serializer<ContactArchive>() {
             @Override
             public String format() { return "json"; }
 
             @Override
-            public void save(ContactArchive data, java.nio.file.Path file) {
+            public byte[] serialize(ContactArchive data) {
                 throw new UnsupportedOperationException();
             }
 
             @Override
-            public ContactArchive load(java.nio.file.Path file) throws java.io.IOException {
+            public ContactArchive deserialize(byte[] bytes) throws java.io.IOException {
                 reading.countDown();
                 try {
                     if (!release.await(10, TimeUnit.SECONDS)) {
@@ -642,6 +651,34 @@ class TrieCanvasViewTest {
         var method = ContactDirectoryApp.class.getDeclaredMethod(name);
         method.setAccessible(true);
         method.invoke(app);
+    }
+
+    @Test
+    void apiCreationRefreshesTableAndTreeWithoutButtonClick() throws Exception {
+        try (var server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(DirectoryServer.class)
+                .headless(false).run("--server.port=0");
+             var client = HttpClient.newHttpClient()) {
+            var directory = server.getBean(ContactDirectory.class);
+            var app = onFx(() -> {
+                var window = new ContactDirectoryApp();
+                window.start(stage, directory);
+                return window;
+            });
+            var address = URI.create("http://127.0.0.1:" + server.getWebServer().getPort() + "/api/contacts");
+            var request = HttpRequest.newBuilder(address).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"type":"PERSONAL","name":"Анна","phone":"123"}
+                            """)).build();
+            assertEquals(201, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            onFx(() -> {
+                var table = (TableView<?>) field(app, "table");
+                assertSame(directory.findFirstByName("Анна"), table.getItems().getFirst());
+                var view = (TrieCanvasView) field(app, "trieView");
+                var root = (ru.fazbear.campusdirectory.trie.TrieNodeSnapshot) field(view, "displayedRoot");
+                assertEquals(1, root.subtreeContactCount());
+                return null;
+            });
+        }
     }
 
     @BeforeAll

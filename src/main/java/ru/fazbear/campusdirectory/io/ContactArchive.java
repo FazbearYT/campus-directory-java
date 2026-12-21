@@ -30,7 +30,10 @@ public record ContactArchive(
     }
 
     static void requireSupportedVersion(int version) {
-        if (version < 1 || version > CURRENT_VERSION) {
+        if (version > CURRENT_VERSION) {
+            throw new FutureVersionException(version);
+        }
+        if (version < 1) {
             throw new IllegalArgumentException("Неподдерживаемая версия файла: " + version);
         }
     }

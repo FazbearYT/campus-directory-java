@@ -22,8 +22,7 @@ public final class ContactFileService {
 
     public ContactDirectory restore(ContactArchive archive, BooleanSupplier cancelled, IntConsumer progress) {
         var directory = new ContactDirectory();
-        directory.replaceAll(archive.migrateToCurrent().contacts().stream().map(data -> data.toContact()).toList(),
-                cancelled, progress);
+        directory.importArchive(archive, cancelled, progress);
         return directory;
     }
 }

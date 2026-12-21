@@ -1,7 +1,6 @@
 package ru.fazbear.campusdirectory.io;
 
 import java.io.IOException;
-import java.nio.file.Path;
 
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -31,14 +30,13 @@ public final class JsonContactSerializer implements Serializer<ContactArchive> {
     }
 
     @Override
-    public void save(ContactArchive data, Path file) throws IOException {
-        AtomicFile.write(file, temporary -> mapper.writerWithDefaultPrettyPrinter()
-                .writeValue(temporary.toFile(), data));
+    public byte[] serialize(ContactArchive data) throws IOException {
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(data);
     }
 
     @Override
-    public ContactArchive load(Path file) throws IOException {
-        ContactArchive archive = mapper.readValue(file.toFile(), ContactArchive.class);
+    public ContactArchive deserialize(byte[] bytes) throws IOException {
+        ContactArchive archive = mapper.readValue(bytes, ContactArchive.class);
         if (archive == null) {
             throw new IOException("Вместо архива указан null");
         }
