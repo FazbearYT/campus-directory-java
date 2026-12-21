@@ -13,7 +13,9 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 
 import ru.fazbear.campusdirectory.DirectoryServer;
+import ru.fazbear.campusdirectory.client.HttpApiClient;
 import ru.fazbear.campusdirectory.model.EmergencyContact;
+import ru.fazbear.campusdirectory.model.PersonalContact;
 import ru.fazbear.campusdirectory.service.ContactDirectory;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -74,6 +76,53 @@ class ContactApiTest {
         JsonNode problem = json.readTree(response.body());
         assertEquals(status, problem.get("status").asInt());
         return problem;
+    }
+
+    @Test
+    void clientEditsContactByItsOriginalId() throws Exception {
+        try (var client = new HttpApiClient(address)) {
+            var first = client.create(ContactDto.from(null, new PersonalContact("А + Б & В", "123", "", "")));
+            var edited = ContactDto.from(first.id(), new PersonalContact("Галина", "456", "", ""));
+            client.update(edited);
+            assertEquals(edited, client.findById(first.id()));
+        }
+    }
+
+    @Test
+    void clientEncodesSpecialCharactersInSearch() throws Exception {
+        try (var client = new HttpApiClient(address)) {
+            String name = "А + Б & В?#";
+            var saved = client.create(ContactDto.from(null, new PersonalContact(name, "123", "", "")));
+            assertEquals(List.of(saved), client.findByName(name));
+            assertEquals(1, client.countByPrefix("А + Б &"));
+            assertEquals(List.of(saved), client.autocomplete("А + Б &"));
+            assertEquals(1, client.getTree().subtreeContactCount());
+        }
+    }
+
+    @Test
+    void clientShowsServerMessageAfterDeletion() throws Exception {
+        try (var client = new HttpApiClient(address)) {
+            var saved = client.create(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
+            client.delete(saved.id());
+            var error = assertThrows(java.io.IOException.class, () -> client.findById(saved.id()));
+            assertTrue(error.getMessage().contains("404"));
+            assertTrue(error.getMessage().contains("не найден"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"json", "bin"})
+    void clientImportsDowngradedArchive(String format) throws Exception {
+        try (var client = new HttpApiClient(address)) {
+            var original = new PersonalContact("Анна", "123", "", "", "Заметка", true);
+            client.create(ContactDto.from(null, original));
+            byte[] archive = client.exportContacts(format, 2);
+            client.importContacts(format, archive);
+            var restored = client.findAll().getFirst();
+            assertEquals("Заметка", restored.note());
+            assertFalse(restored.favorite());
+        }
     }
 
     @Test

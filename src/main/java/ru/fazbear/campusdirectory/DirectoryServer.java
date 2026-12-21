@@ -1,11 +1,11 @@
 package ru.fazbear.campusdirectory;
 
-import javafx.application.Application;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
 public class DirectoryServer {
     public static void main(String[] args) {
-        Application.launch(ContactDirectoryApp.class, args);
+        SpringApplication.run(DirectoryServer.class, args);
     }
 }

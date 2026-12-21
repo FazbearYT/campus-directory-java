@@ -6,11 +6,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-final class AtomicFile {
+public final class AtomicFile {
     private AtomicFile() {
     }
 
-    static void write(Path target, Writer writer) throws IOException {
+    public static void write(Path target, Writer writer) throws IOException {
         Path destination = target.toAbsolutePath();
         Path temporary = Files.createTempFile(destination.getParent(), ".contacts-", ".tmp");
         try {
@@ -27,7 +27,7 @@ final class AtomicFile {
     }
 
     @FunctionalInterface
-    interface Writer {
+    public interface Writer {
         void write(Path file) throws IOException;
     }
 }

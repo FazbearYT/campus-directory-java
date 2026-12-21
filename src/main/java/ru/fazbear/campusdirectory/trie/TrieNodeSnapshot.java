@@ -18,6 +18,7 @@ public record TrieNodeSnapshot(
         return children.clone();
     }
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isRoot() {
         return path.isEmpty();
     }

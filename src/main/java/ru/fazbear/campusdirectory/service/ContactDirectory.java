@@ -28,19 +28,18 @@ public final class ContactDirectory {
     }
 
     private SynchronizedTrie<Entry> contacts = newTrie();
-    private Runnable onChange = () -> { };
+    private long revision = System.currentTimeMillis();
 
     private static SynchronizedTrie<Entry> newTrie() {
         return new SynchronizedTrie<>(entry -> entry.contact().getName(), Entry[]::new);
     }
 
-    public synchronized void setOnChange(Runnable onChange) {
-        this.onChange = onChange;
+    public synchronized long getRevision() {
+        return revision;
     }
 
-    public synchronized void replaceWith(ContactDirectory prepared) {
-        contacts = prepared.contacts;
-        onChange.run();
+    public synchronized Entry[] findEntriesByName(String name) {
+        return contacts.findExact(name);
     }
 
     public synchronized Entry[] entries() {
@@ -74,7 +73,7 @@ public final class ContactDirectory {
         requireValid(contact);
         var entry = new Entry(contact);
         contacts.add(entry);
-        onChange.run();
+        revision++;
         return entry;
     }
 
@@ -97,7 +96,7 @@ public final class ContactDirectory {
         var updated = new Entry(current.id(), replacement);
         contacts.remove(current);
         contacts.add(updated);
-        onChange.run();
+        revision++;
         return updated;
     }
 
@@ -112,7 +111,7 @@ public final class ContactDirectory {
     private boolean remove(Entry entry) {
         requireEditable(entry.contact());
         boolean removed = contacts.remove(entry);
-        onChange.run();
+        revision++;
         return removed;
     }
 
@@ -122,7 +121,7 @@ public final class ContactDirectory {
     }
 
     public synchronized List<Contact> findByName(String name) {
-        return Arrays.stream(contacts.findExact(name)).map(Entry::contact).toList();
+        return Arrays.stream(findEntriesByName(name)).map(Entry::contact).toList();
     }
 
     public synchronized Entry[] findByPrefix(String prefix) {
@@ -180,7 +179,7 @@ public final class ContactDirectory {
         }
         synchronized (this) {
             contacts = replacement;
-            onChange.run();
+            revision++;
         }
     }
 

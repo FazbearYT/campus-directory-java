@@ -8,7 +8,6 @@ public record ContactFilter(ContactType type, String name, String phone, String 
         return (type == null || type == contact.type())
                 && (favorite == null || favorite == contact.favorite())
                 && (extension == null || extension == contact.extension())
-                && matchesText(name, contact.name())
                 && matchesText(phone, contact.phone())
                 && matchesText(email, contact.email())
                 && matchesText(organization, contact.organization())

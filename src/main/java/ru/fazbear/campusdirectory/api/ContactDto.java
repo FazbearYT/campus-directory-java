@@ -10,12 +10,16 @@ import ru.fazbear.campusdirectory.service.ContactDirectory.Entry;
 public record ContactDto(Long id, ContactType type, String name, String phone, String email,
                          String organization, String position, int extension, String note, boolean favorite) {
     static ContactDto from(Entry entry) {
-        ContactData data = ContactData.from(entry.contact());
-        return new ContactDto(entry.id(), data.type(), data.name(), data.phone(), data.email(),
+        return from(entry.id(), entry.contact());
+    }
+
+    public static ContactDto from(Long id, Contact contact) {
+        ContactData data = ContactData.from(contact);
+        return new ContactDto(id, data.type(), data.name(), data.phone(), data.email(),
                 data.organization(), data.position(), data.extension(), data.note(), data.favorite());
     }
 
-    Contact toContact() {
+    public Contact toContact() {
         if (type == null || name == null || phone == null) {
             throw new IllegalArgumentException("Укажите тип, имя и телефон контакта");
         }

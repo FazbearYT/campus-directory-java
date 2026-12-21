@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.fazbear"
-version = "v5.0.0"
+version = "v6.0.0"
 
 repositories {
     mavenCentral()
@@ -26,7 +26,31 @@ dependencies {
 }
 
 application {
-    mainClass = "ru.fazbear.campusdirectory.DirectoryServer"
+    mainClass = "ru.fazbear.campusdirectory.DirectoryClient"
+}
+
+val serverClass = "ru.fazbear.campusdirectory.DirectoryServer"
+
+tasks.register<JavaExec>("runServer") {
+    group = "application"
+    mainClass = serverClass
+    classpath = sourceSets.main.get().runtimeClasspath
+}
+
+val serverScripts = tasks.register<CreateStartScripts>("serverScripts") {
+    applicationName = "directory-server"
+    mainClass = serverClass
+    outputDir = layout.buildDirectory.dir("serverScripts").get().asFile
+    classpath = tasks.startScripts.get().classpath
+}
+
+distributions.main {
+    contents {
+        from(serverScripts) {
+            into("bin")
+            filePermissions { unix("755") }
+        }
+    }
 }
 
 tasks.withType<JavaCompile>().configureEach {

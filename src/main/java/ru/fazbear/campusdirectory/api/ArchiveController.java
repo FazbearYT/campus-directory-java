@@ -26,9 +26,14 @@ public class ArchiveController {
     }
 
     @PostMapping("/export")
-    public ResponseEntity<byte[]> exportContacts(@RequestParam String format) throws IOException {
+    public ResponseEntity<byte[]> exportContacts(
+            @RequestParam String format, @RequestParam(required = false) Integer version
+    ) throws IOException {
         var serializer = serializerFor(format);
         var archive = ContactArchive.from(directory.getAll());
+        if (version != null) {
+            archive = archive.downgradeTo(version);
+        }
         return ResponseEntity.ok()
                 .contentType(serializer == json ? MediaType.APPLICATION_JSON : MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=contacts." + format)

@@ -2,17 +2,19 @@ package ru.fazbear.campusdirectory;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.context.ConfigurableApplicationContext;
-
 import javafx.application.Application;
-import javafx.application.Platform;
+import javafx.concurrent.ScheduledService;
+import javafx.util.Duration;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
@@ -22,7 +24,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.ComboBox;
@@ -42,6 +43,10 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 
+import ru.fazbear.campusdirectory.api.ContactDto;
+import ru.fazbear.campusdirectory.client.ApiClient;
+import ru.fazbear.campusdirectory.client.HttpApiClient;
+import ru.fazbear.campusdirectory.io.AtomicFile;
 import ru.fazbear.campusdirectory.io.ContactCsvException;
 import ru.fazbear.campusdirectory.io.BinaryContactSerializer;
 import ru.fazbear.campusdirectory.io.ContactArchive;
@@ -51,11 +56,11 @@ import ru.fazbear.campusdirectory.io.ContactCsvService;
 import ru.fazbear.campusdirectory.io.CsvLoadResult;
 import ru.fazbear.campusdirectory.io.CsvErrorCode;
 import ru.fazbear.campusdirectory.model.Contact;
-import ru.fazbear.campusdirectory.model.CorporateContact;
-import ru.fazbear.campusdirectory.model.Editable;
-import ru.fazbear.campusdirectory.service.ContactDirectory;
+import ru.fazbear.campusdirectory.model.ContactType;
+import ru.fazbear.campusdirectory.model.ContactValidator;
+import ru.fazbear.campusdirectory.service.ContactValidationException;
 import ru.fazbear.campusdirectory.service.ContactGenerator;
-import ru.fazbear.campusdirectory.service.ContactFileService;
+import ru.fazbear.campusdirectory.trie.TrieNodeSnapshot;
 import ru.fazbear.campusdirectory.service.SerializationBenchmarkResult;
 import ru.fazbear.campusdirectory.service.SerializationBenchmarkService;
 import ru.fazbear.campusdirectory.service.TrieBenchmarkResult;
@@ -66,19 +71,30 @@ import ru.fazbear.campusdirectory.ui.ContactDialog;
 import ru.fazbear.campusdirectory.ui.TrieCanvasView;
 
 public final class ContactDirectoryApp extends Application {
-    private static final int VISUALIZATION_NODE_LIMIT = 500;
-    private static final int VISUALIZATION_DEPTH_LIMIT = 128;
+    private static final String DEFAULT_SERVER = "http://127.0.0.1:8080";
+    private static final Duration UPDATE_INTERVAL = Duration.seconds(3);
     private static final int MAXIMUM_GENERATED_CONTACTS = 100_000;
     private static final List<Integer> SCHEMA_VERSIONS = List.of(3, 2, 1);
 
-    private ConfigurableApplicationContext spring;
-    private ContactDirectory directory;
+    private ApiClient api;
+    private long revision;
+    private final ScheduledService<Long> changes = new ScheduledService<>() {
+        @Override
+        protected Task<Long> createTask() {
+            return new Task<>() {
+                @Override
+                protected Long call() throws IOException {
+                    return api.getRevision();
+                }
+            };
+        }
+    };
     private final ContactCsvService csvService = new ContactCsvService();
     private final List<Serializer<ContactArchive>> serializers = List.of(
             new JsonContactSerializer(), new BinaryContactSerializer());
     private final ContactGenerator generator = new ContactGenerator();
     private final TrieBenchmarkService benchmarkService = new TrieBenchmarkService();
-    private final TableView<Contact> table = new TableView<>();
+    private final TableView<ContactDto> table = new TableView<>();
     private final TrieCanvasView trieView = new TrieCanvasView();
     private final TextField prefixField = new TextField();
     private final Label statusLabel = new Label();
@@ -93,34 +109,47 @@ public final class ContactDirectoryApp extends Application {
 
     @Override
     public void init() {
-        spring = new SpringApplicationBuilder(DirectoryServer.class).headless(false)
-                .run(getParameters().getRaw().toArray(String[]::new));
+        String address = getParameters().getNamed().getOrDefault("server", DEFAULT_SERVER);
+        api = new HttpApiClient(URI.create(address));
     }
 
     @Override
     public void stop() {
-        spring.close();
+        changes.cancel();
+        api.close();
     }
 
     @Override
     public void start(Stage stage) {
-        start(stage, spring.getBean(ContactDirectory.class));
+        start(stage, api);
+        refreshAll();
+        watchServerChanges();
     }
 
-    public void start(Stage stage, ContactDirectory directory) {
-        this.directory = directory;
-        directory.setOnChange(() -> {
-            if (!Platform.isFxApplicationThread()) {
-                Platform.runLater(this::refreshAll);
+    private void watchServerChanges() {
+        changes.setDelay(UPDATE_INTERVAL);
+        changes.setPeriod(UPDATE_INTERVAL);
+        changes.setOnSucceeded(event -> {
+            if (activeTask == null && changes.getValue() != revision && javafx.stage.Window.getWindows().size() == 1) {
+                refreshAll();
             }
         });
+        changes.setOnFailed(event -> {
+            statusLabel.setText(changes.getException().getMessage());
+            changes.cancel();
+        });
+        changes.start();
+    }
+
+    public void start(Stage stage, ApiClient api) {
+        this.api = api;
         this.stage = stage;
         configureTable();
 
         var title = new Label("Справочник контактов");
         title.setStyle("-fx-font-size: 24px; -fx-font-weight: bold;");
         var subtitle = new Label(
-                "Лабораторная №5 · Spring Boot и REST API"
+                "Лабораторная №6 · REST-клиент"
         );
         subtitle.setStyle("-fx-text-fill: #5f6368;");
         var header = new VBox(4, title, subtitle);
@@ -150,8 +179,7 @@ public final class ContactDirectoryApp extends Application {
         root.setCenter(splitPane);
         root.setBottom(footer);
 
-        refreshAll();
-        stage.setTitle("Campus Directory — лабораторная работа №5");
+        stage.setTitle("Campus Directory — лабораторная работа №6");
         stage.setMinWidth(1120);
         stage.setMinHeight(680);
         stage.setScene(new Scene(root, 1500, 860));
@@ -181,11 +209,11 @@ public final class ContactDirectoryApp extends Application {
 
         addButton.setDefaultButton(true);
         editButton.disableProperty().bind(Bindings.createBooleanBinding(
-                () -> !(table.getSelectionModel().getSelectedItem() instanceof Editable),
+                () -> !canEditSelection(),
                 table.getSelectionModel().selectedItemProperty()
         ));
         deleteButton.disableProperty().bind(Bindings.createBooleanBinding(
-                () -> !(table.getSelectionModel().getSelectedItem() instanceof Editable),
+                () -> !canEditSelection(),
                 table.getSelectionModel().selectedItemProperty()
         ));
 
@@ -235,102 +263,99 @@ public final class ContactDirectoryApp extends Application {
         operationLabel.setStyle("-fx-text-fill: #5f6368;");
     }
 
+    private boolean canEditSelection() {
+        ContactDto selected = table.getSelectionModel().getSelectedItem();
+        return selected != null && selected.type() != ContactType.EMERGENCY;
+    }
+
     private void configureTable() {
-        addColumn("Тип", 110, contact -> contact.getType().getDisplayName());
-        addColumn("Имя", 180, Contact::getName);
-        addColumn("Телефон", 145, Contact::getPhone);
-        addColumn("E-mail", 180, Contact::getEmail);
-        addColumn("Организация", 160, Contact::getOrganization);
-        addColumn("Должность", 130,
-                contact -> contact instanceof CorporateContact corporate ? corporate.getPosition() : "");
-        addColumn("Внутренний №", 100,
-                contact -> contact instanceof CorporateContact corporate
-                        ? Integer.toString(corporate.getExtension()) : "");
-        addColumn("Заметка", 120, Contact::getNote);
-        addColumn("Избранное", 85, contact -> contact.isFavorite() ? "Да" : "");
-        table.setPlaceholder(new Label("Контакты пока не добавлены"));
+        addColumn("Тип", 110, contact -> contact.type().getDisplayName());
+        addColumn("Имя", 180, ContactDto::name);
+        addColumn("Телефон", 145, ContactDto::phone);
+        addColumn("E-mail", 180, ContactDto::email);
+        addColumn("Организация", 160, ContactDto::organization);
+        addColumn("Должность", 130, ContactDto::position);
+        addColumn("Внутренний №", 100, contact -> contact.type() == ContactType.CORPORATE
+                ? Integer.toString(contact.extension()) : "");
+        addColumn("Заметка", 120, ContactDto::note);
+        addColumn("Избранное", 85, contact -> contact.favorite() ? "Да" : "");
+        table.setPlaceholder(new Label("Контакты пока не загружены"));
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
     }
 
-    private void addColumn(String title, double minimumWidth, Function<Contact, String> extractor) {
-        var column = new TableColumn<Contact, String>(title);
+    private void addColumn(String title, double minimumWidth, Function<ContactDto, String> extractor) {
+        var column = new TableColumn<ContactDto, String>(title);
         column.setMinWidth(minimumWidth);
         column.setCellValueFactory(data -> new SimpleStringProperty(extractor.apply(data.getValue())));
         table.getColumns().add(column);
     }
 
+    private void validateForm(Contact contact) {
+        var errors = ContactValidator.validate(contact);
+        if (!errors.isEmpty()) {
+            throw new ContactValidationException(errors);
+        }
+    }
+
     private void addContact() {
-        ContactDialog.showCreate(stage, directory::add).ifPresent(contact -> {
-            refreshAll();
-            selectContact(contact);
-        });
+        ContactDialog.showCreate(stage, this::validateForm).ifPresent(contact ->
+                runRequest("Добавление контакта", () -> api.create(ContactDto.from(null, contact)),
+                        saved -> refreshAndSelect(saved.id())));
     }
 
     private void editContact() {
-        Contact selected = table.getSelectionModel().getSelectedItem();
-        if (!(selected instanceof Editable)) {
-            return;
-        }
-        ContactDialog.showEdit(stage, selected, replacement -> directory.update(selected, replacement))
-                .ifPresent(replacement -> {
-                    refreshAll();
-                    selectContact(replacement);
-                });
+        long id = table.getSelectionModel().getSelectedItem().id();
+        runRequest("Получение контакта", () -> api.findById(id), current ->
+                ContactDialog.showEdit(stage, current.toContact(), this::validateForm).ifPresent(contact ->
+                        runRequest("Изменение контакта", () -> api.update(ContactDto.from(id, contact)),
+                                saved -> refreshAndSelect(saved.id()))));
     }
 
     private void deleteContact() {
-        Contact selected = table.getSelectionModel().getSelectedItem();
-        if (!(selected instanceof Editable)) {
-            return;
-        }
+        ContactDto selected = table.getSelectionModel().getSelectedItem();
         var confirmation = new Alert(Alert.AlertType.CONFIRMATION);
         confirmation.initOwner(stage);
         confirmation.setTitle("Удаление контакта");
-        confirmation.setHeaderText("Удалить «" + selected.getName() + "»?");
-        confirmation.setContentText("Контакт будет удалён из Trie.");
-        ButtonType answer = confirmation.showAndWait().orElse(ButtonType.CANCEL);
-        if (answer.getButtonData() == ButtonBar.ButtonData.OK_DONE) {
-            try {
-                directory.remove(selected);
-            } catch (IllegalArgumentException error) {
-                showError("Удаление контакта", error.getMessage());
-            }
-            refreshAll();
+        confirmation.setHeaderText("Удалить «" + selected.name() + "»?");
+        confirmation.setContentText("Контакт будет удалён с сервера.");
+        if (confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+            runRequest("Удаление контакта", () -> {
+                api.delete(selected.id());
+                return null;
+            }, ignored -> refreshAll());
         }
     }
 
     private void findContact() {
-        String name = prefixField.getText();
-        List<Contact> found;
-        try {
-            found = directory.findByName(name);
-        } catch (IllegalArgumentException error) {
-            showError("Некорректное имя", error.getMessage());
-            return;
-        }
-        refreshVisualization();
-        if (found.isEmpty()) {
-            table.getItems().clear();
-            table.getSelectionModel().clearSelection();
-            table.setPlaceholder(new Label("Контакт с таким полным именем не найден"));
-            statusLabel.setText("Контакт не найден; посещённый путь подсвечен на Trie");
-        } else {
-            table.getItems().setAll(found);
-            table.sort();
-            selectContact(found.getFirst());
-            statusLabel.setText("Точное имя «%s»: найдено контактов — %d".formatted(name.strip(), found.size()));
-        }
+        String name = prefixField.getText().strip();
+        runRequest("Точный поиск", () -> {
+            var contacts = api.findByName(name);
+            return new SearchResult(contacts, api.getTree(), contacts.size());
+        }, result -> {
+            display(result, "Точное имя «" + name + "»");
+            table.getSelectionModel().selectFirst();
+        });
     }
 
     private void autocomplete() {
-        String prefix = prefixField.getText();
-        List<Contact> matches = directory.autocomplete(prefix);
-        int count = directory.countByPrefix(prefix);
-        table.getItems().setAll(matches);
+        String prefix = prefixField.getText().strip();
+        runRequest("Автодополнение", () -> {
+            var contacts = api.autocomplete(prefix);
+            int count = api.countByPrefix(prefix);
+            return new SearchResult(contacts, api.getTree(), count);
+        }, result -> display(result, "Префикс «" + prefix + "»"));
+    }
+
+    private void display(SearchResult result, String title) {
+        table.getSelectionModel().clearSelection();
+        table.getItems().setAll(result.contacts());
         table.sort();
-        table.setPlaceholder(new Label("По этому префиксу контакты не найдены"));
-        statusLabel.setText("Префикс «%s»: найдено контактов — %d".formatted(prefix.strip(), count));
-        refreshVisualization();
+        table.setPlaceholder(new Label("Контакты не найдены"));
+        statusLabel.setText(title + " · контактов: " + result.count());
+        trieView.setSnapshot(result.tree());
+    }
+
+    private record SearchResult(List<ContactDto> contacts, TrieNodeSnapshot tree, int count) {
     }
 
     private void generateContacts() {
@@ -367,44 +392,41 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private boolean confirmReplacement(String header) {
-        if (directory.size() == 0) {
-            return true;
-        }
         var confirmation = new Alert(Alert.AlertType.CONFIRMATION);
         confirmation.initOwner(stage);
         confirmation.setTitle("Замена набора контактов");
         confirmation.setHeaderText(header);
-        confirmation.setContentText("Текущие контакты (" + directory.size()
-                + ") будут заменены. Сохраните их в файл, если хотите использовать их позже.");
+        confirmation.setContentText("Все контакты на сервере будут заменены.");
         return confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
     }
 
     private void startGeneration(int count, int schemaVersion) {
-        var task = new Task<ContactDirectory>() {
+        var task = new Task<Contact[]>() {
             @Override
-            protected ContactDirectory call() {
+            protected Contact[] call() {
                 updateMessage("Генерация контактов...");
-                Contact[] generated = generator.generate(
-                        count,
-                        schemaVersion,
-                        this::isCancelled,
-                        completed -> updateProgress(completed, count * 2L)
-                );
-                var generatedDirectory = new ContactDirectory();
-                updateMessage("Построение Trie...");
-                generatedDirectory.replaceAll(List.of(generated), this::isCancelled,
-                        completed -> updateProgress(count + completed, count * 2L));
-                return generatedDirectory;
+                return generator.generate(count, schemaVersion, this::isCancelled,
+                        completed -> updateProgress(completed, count));
             }
         };
         task.setOnSucceeded(event -> {
-            directory.replaceWith(task.getValue());
             finishOperation();
-            refreshAll();
-            showInformation("Генерация завершена", "Создано контактов: " + count);
+            uploadContacts(List.of(task.getValue()), () ->
+                    showInformation("Генерация завершена", "Создано контактов: " + count));
         });
         configureTaskFailure(task, "Не удалось сгенерировать контакты");
         startTask(task, true);
+    }
+
+    private void uploadContacts(List<Contact> contacts, Runnable afterUpload) {
+        runRequest("Загрузка контактов на сервер", () -> {
+            byte[] bytes = new BinaryContactSerializer().serialize(ContactArchive.from(contacts));
+            api.importContacts("bin", bytes);
+            return null;
+        }, ignored -> {
+            refreshAll();
+            afterUpload.run();
+        });
     }
 
     private void runBenchmarks() {
@@ -502,48 +524,33 @@ public final class ContactDirectoryApp extends Application {
         if (!confirmReplacement("Загрузить новый набор из CSV?")) {
             return;
         }
-        var task = new Task<LoadOutcome>() {
+        var task = new Task<CsvLoadResult>() {
             @Override
-            protected LoadOutcome call() throws ContactCsvException {
+            protected CsvLoadResult call() throws ContactCsvException {
                 updateMessage("Чтение CSV...");
-                updateProgress(-1, 1);
-                CsvLoadResult result = csvService.load(
-                        file.toPath(),
-                        this::isCancelled,
-                        (completed, total) -> updateProgress(completed, Math.max(total, 1))
-                );
+                CsvLoadResult result = csvService.load(file.toPath(), this::isCancelled,
+                        (completed, total) -> updateProgress(completed, Math.max(total, 1)));
                 if (result.contacts().isEmpty() && !result.errors().isEmpty()) {
                     throw new ContactCsvException(CsvErrorCode.INVALID_CONTACT,
-                            "В файле нет корректных контактов. Текущий набор сохранён. Ошибок: "
-                                    + result.errors().size());
+                            "В файле нет корректных контактов. Ошибок: " + result.errors().size());
                 }
-                updateMessage("Построение Trie...");
-                updateProgress(-1, 1);
-                var loadedDirectory = new ContactDirectory();
-                loadedDirectory.replaceAll(result.contacts(), this::isCancelled,
-                        completed -> updateProgress(completed, Math.max(result.contacts().size(), 1)));
-                return new LoadOutcome(loadedDirectory, result);
+                return result;
             }
         };
         task.setOnSucceeded(event -> {
-            LoadOutcome outcome = task.getValue();
-            directory.replaceWith(outcome.directory());
             finishOperation();
-            refreshAll();
-            if (!outcome.result().errors().isEmpty()) {
-                showImportWarnings(outcome.result());
-            }
+            CsvLoadResult result = task.getValue();
+            uploadContacts(result.contacts(), () -> {
+                if (!result.errors().isEmpty()) {
+                    showImportWarnings(result);
+                }
+            });
         });
         configureTaskFailure(task, "Не удалось загрузить CSV");
         startTask(task, true);
     }
 
     private void saveContacts() {
-        List<Contact> snapshot = directory.getAll();
-        if (snapshot.stream().anyMatch(contact -> !contact.getNote().isEmpty() || contact.isFavorite())
-                && !confirmFieldLoss("CSV", "«Заметка» и «Избранное»")) {
-            return;
-        }
         FileChooser chooser = csvChooser("Сохранить контакты в CSV");
         chooser.setInitialFileName("contacts.csv");
         File file = chooser.showSaveDialog(stage);
@@ -551,21 +558,16 @@ public final class ContactDirectoryApp extends Application {
             return;
         }
         csvDirectory = file.getParentFile();
-        var task = new Task<Void>() {
-            @Override
-            protected Void call() throws ContactCsvException {
-                updateMessage("Сохранение CSV...");
-                updateProgress(-1, 1);
-                csvService.save(file.toPath(), snapshot);
-                return null;
+        runRequest("Получение контактов", () -> api.findAll().stream().map(ContactDto::toContact).toList(), all -> {
+            if (all.stream().anyMatch(contact -> !contact.getNote().isEmpty() || contact.isFavorite())
+                    && !confirmFieldLoss("CSV", "«Заметка» и «Избранное»")) {
+                return;
             }
-        };
-        task.setOnSucceeded(event -> {
-            finishOperation();
-            showInformation("Файл сохранён", "Сохранено контактов: " + snapshot.size());
+            runRequest("Сохранение CSV", () -> {
+                csvService.save(file.toPath(), all);
+                return all.size();
+            }, count -> showInformation("Файл сохранён", "Сохранено контактов: " + count));
         });
-        configureTaskFailure(task, "Не удалось сохранить CSV");
-        startTask(task, false);
     }
 
     private void importArchive() {
@@ -579,26 +581,35 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void startArchiveImport(Serializer<ContactArchive> serializer, Path file) {
-        var task = new Task<ContactArchive>() {
+        var task = new Task<ArchiveFile>() {
             @Override
-            protected ContactArchive call() throws IOException {
-                updateMessage("Чтение " + serializer.format().toUpperCase(Locale.ROOT) + "...");
-                updateProgress(-1, 1);
-                return serializer.load(file);
+            protected ArchiveFile call() throws IOException {
+                updateMessage("Чтение файла...");
+                byte[] bytes = Files.readAllBytes(file);
+                return new ArchiveFile(bytes, serializer.deserialize(bytes).version());
             }
         };
         task.setOnSucceeded(event -> {
-            ContactArchive archive = task.getValue();
             finishOperation();
+            ArchiveFile archive = task.getValue();
             boolean confirmed = archive.version() < ContactArchive.CURRENT_VERSION
                     ? confirmMigration(archive.version())
                     : confirmReplacement("Импортировать новый набор?");
             if (confirmed) {
-                restoreArchive(archive);
+                runRequest("Импорт на сервер", () -> {
+                    api.importContacts(serializer.format(), archive.bytes());
+                    return null;
+                }, ignored -> {
+                    prefixField.clear();
+                    refreshAll();
+                });
             }
         });
         configureTaskFailure(task, "Не удалось прочитать файл");
         startTask(task, true);
+    }
+
+    private record ArchiveFile(byte[] bytes, int version) {
     }
 
     private boolean confirmMigration(int version) {
@@ -609,26 +620,6 @@ public final class ContactDirectoryApp extends Application {
                 .formatted(version, ContactArchive.CURRENT_VERSION));
         confirmation.setContentText("Импорт заменит текущий набор контактов.");
         return confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
-    }
-
-    private void restoreArchive(ContactArchive archive) {
-        var task = new Task<ContactDirectory>() {
-            @Override
-            protected ContactDirectory call() {
-                updateMessage("Восстановление контактов...");
-                updateProgress(-1, 1);
-                return new ContactFileService().restore(archive, this::isCancelled,
-                        completed -> updateMessage("Построение Trie: " + completed));
-            }
-        };
-        task.setOnSucceeded(event -> {
-            directory.replaceWith(task.getValue());
-            finishOperation();
-            prefixField.clear();
-            refreshAll();
-        });
-        configureTaskFailure(task, "Не удалось импортировать контакты");
-        startTask(task, true);
     }
 
     private void exportArchive() {
@@ -664,22 +655,12 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void startArchiveExport(Serializer<ContactArchive> serializer, Path file, int version) {
-        List<Contact> snapshot = directory.getAll();
-        var task = new Task<Void>() {
-            @Override
-            protected Void call() throws IOException {
-                updateMessage("Экспорт " + serializer.format().toUpperCase(Locale.ROOT) + "...");
-                updateProgress(-1, 1);
-                serializer.save(ContactArchive.from(snapshot).downgradeTo(version), file);
-                return null;
-            }
-        };
-        task.setOnSucceeded(event -> {
-            finishOperation();
-            showInformation("Файл сохранён", "Сохранено контактов: " + snapshot.size());
-        });
-        configureTaskFailure(task, "Не удалось экспортировать контакты");
-        startTask(task, false);
+        runRequest("Экспорт контактов", () -> {
+            byte[] bytes = api.exportContacts(serializer.format(), version);
+            int count = serializer.deserialize(bytes).contacts().size();
+            AtomicFile.write(file, temporary -> Files.write(temporary, bytes));
+            return count;
+        }, count -> showInformation("Файл сохранён", "Сохранено контактов: " + count));
     }
 
     private FileChooser archiveChooser(String title) {
@@ -782,6 +763,7 @@ public final class ContactDirectoryApp extends Application {
         task.setOnFailed(event -> {
             Throwable error = task.getException();
             finishOperation();
+            statusLabel.setText(header + ": " + error.getMessage());
             if (error instanceof ContactCsvException csvError) {
                 showError(header, csvError.getCode() + ": " + csvError.getMessage());
             } else {
@@ -804,26 +786,55 @@ public final class ContactDirectoryApp extends Application {
         activeTask = null;
     }
 
-    private void refreshAll() {
-        table.getItems().setAll(directory.getAll());
-        table.sort();
-        table.setPlaceholder(new Label("Контакты пока не добавлены"));
-        statusLabel.setText("Контактов: " + directory.size());
-        refreshVisualization();
+    private <T> void runRequest(String title, Callable<T> request, Consumer<T> onSuccess) {
+        var task = new Task<T>() {
+            @Override
+            protected T call() throws Exception {
+                updateMessage(title + "...");
+                updateProgress(-1, 1);
+                return request.call();
+            }
+        };
+        task.setOnSucceeded(event -> {
+            finishOperation();
+            onSuccess.accept(task.getValue());
+        });
+        configureTaskFailure(task, title);
+        startTask(task, false);
     }
 
-    private void selectContact(Contact contact) {
+    private void refreshAll() {
+        refreshAndSelect(null);
+    }
+
+    private void refreshAndSelect(Long selectedId) {
+        runRequest("Обновление справочника", () -> {
+            long currentRevision = api.getRevision();
+            var contacts = api.findAll();
+            return new DirectoryView(currentRevision, new SearchResult(contacts, api.getTree(), contacts.size()));
+        }, view -> {
+            revision = view.revision();
+            display(view.result(), "Справочник");
+            if (selectedId != null) {
+                selectContact(selectedId);
+            }
+            if (changes.getState() == javafx.concurrent.Worker.State.CANCELLED) {
+                changes.restart();
+            }
+        });
+    }
+
+    private record DirectoryView(long revision, SearchResult result) {
+    }
+
+    private void selectContact(long id) {
         for (int index = 0; index < table.getItems().size(); index++) {
-            if (table.getItems().get(index) == contact) {
+            if (table.getItems().get(index).id() == id) {
                 table.getSelectionModel().select(index);
                 table.scrollTo(index);
                 return;
             }
         }
-    }
-
-    private void refreshVisualization() {
-        trieView.setSnapshot(directory.getTrieSnapshot(VISUALIZATION_NODE_LIMIT, VISUALIZATION_DEPTH_LIMIT));
     }
 
     private void showImportWarnings(CsvLoadResult result) {
@@ -910,6 +921,4 @@ public final class ContactDirectoryApp extends Application {
         alert.showAndWait();
     }
 
-    private record LoadOutcome(ContactDirectory directory, CsvLoadResult result) {
-    }
 }

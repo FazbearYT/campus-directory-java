@@ -9,10 +9,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import ru.fazbear.campusdirectory.service.ContactDirectory;
+import ru.fazbear.campusdirectory.trie.TrieNodeSnapshot;
 
 @RestController
 @RequestMapping("/api/contacts")
 public class ContactController {
+    private static final int VISUALIZATION_NODE_LIMIT = 500;
+    private static final int VISUALIZATION_DEPTH_LIMIT = 128;
     private final ContactDirectory directory;
 
     public ContactController(ContactDirectory directory) {
@@ -21,7 +24,18 @@ public class ContactController {
 
     @GetMapping
     public List<ContactDto> list(@ModelAttribute ContactFilter filter) {
-        return Arrays.stream(directory.entries()).map(ContactDto::from).filter(filter::matches).toList();
+        var entries = filter.name() == null ? directory.entries() : directory.findEntriesByName(filter.name());
+        return Arrays.stream(entries).map(ContactDto::from).filter(filter::matches).toList();
+    }
+
+    @GetMapping("/tree")
+    public TrieNodeSnapshot getTree() {
+        return directory.getTrieSnapshot(VISUALIZATION_NODE_LIMIT, VISUALIZATION_DEPTH_LIMIT);
+    }
+
+    @GetMapping("/revision")
+    public long getRevision() {
+        return directory.getRevision();
     }
 
     @GetMapping("/{id}")
