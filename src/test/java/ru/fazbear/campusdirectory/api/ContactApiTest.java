@@ -92,6 +92,20 @@ class ContactApiTest {
     }
 
     @Test
+    void concurrentRenamesKeepOneEntry() throws Exception {
+        String location = create(ANNA);
+        var request = HttpRequest.newBuilder(address.resolve(location)).header("Content-Type", "application/json");
+        var first = request.PUT(HttpRequest.BodyPublishers.ofString(ANNA.replace("Анна", "Вера"))).build();
+        var second = request.PUT(HttpRequest.BodyPublishers.ofString(ANNA.replace("Анна", "Ирина"))).build();
+        var firstResponse = http.sendAsync(first, HttpResponse.BodyHandlers.discarding());
+        var secondResponse = http.sendAsync(second, HttpResponse.BodyHandlers.discarding());
+        assertEquals(200, firstResponse.get().statusCode());
+        assertEquals(200, secondResponse.get().statusCode());
+        assertEquals(1, get(CONTACTS).size());
+        assertTrue(List.of("Вера", "Ирина").contains(get(location).get("name").asText()));
+    }
+
+    @Test
     void filtersBySeveralFields() throws Exception {
         create(ANNA);
         create(ANNA.replace("123", "456"));

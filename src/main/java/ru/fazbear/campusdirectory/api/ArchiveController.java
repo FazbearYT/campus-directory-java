@@ -37,8 +37,11 @@ public class ArchiveController {
 
     @PostMapping("/import")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void importContacts(@RequestBody byte[] bytes, @RequestParam(required = false) String format,
-                               @RequestHeader(value = HttpHeaders.CONTENT_TYPE, defaultValue = "application/json") MediaType contentType) throws IOException {
+    public void importContacts(
+            @RequestBody byte[] bytes,
+            @RequestParam(required = false) String format,
+            @RequestHeader(value = HttpHeaders.CONTENT_TYPE, defaultValue = "application/json") MediaType contentType
+    ) throws IOException {
         if (format == null) {
             format = MediaType.APPLICATION_OCTET_STREAM.isCompatibleWith(contentType) ? "bin" : "json";
         }

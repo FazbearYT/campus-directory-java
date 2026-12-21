@@ -26,7 +26,7 @@ dependencies {
 }
 
 application {
-    mainClass = "ru.fazbear.campusdirectory.ContactDirectoryApp"
+    mainClass = "ru.fazbear.campusdirectory.DirectoryServer"
 }
 
 tasks.withType<JavaCompile>().configureEach {

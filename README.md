@@ -48,6 +48,57 @@ $env:GRADLE_USER_HOME = "C:\Develo\gradle-cache"
 .\gradlew.bat test
 ```
 
+## Лабораторная работа №5. Spring Boot и REST API
+
+Команда `.\gradlew.bat run` открывает JavaFX и запускает сервер в том же процессе. По умолчанию он доступен только на этом компьютере по адресу `http://127.0.0.1:8080`. Если порт занят, используйте `.\gradlew.bat run --args="--server.port=8081"`. Закрытие окна останавливает сервер.
+
+JavaFX вызывает общий сервис `ContactDirectory` напрямую. При изменении справочника через API сервис уведомляет окно, а `Platform.runLater` ставит обновление таблицы и рисунка дерева в очередь JavaFX. Кнопка «Обновить» повторно читает все контакты.
+
+| Запрос | Результат |
+|---|---|
+| `GET /api/contacts` | Все контакты. Фильтры по полям можно сочетать, например `?type=CORPORATE&extension=123` |
+| `GET /api/contacts/{id}` | Один контакт |
+| `POST /api/contacts` | Новый контакт, статус 201 и адрес в заголовке Location |
+| `PUT /api/contacts/{id}` | Полная замена редактируемого контакта с сохранением ID |
+| `DELETE /api/contacts/{id}` | Удаление редактируемого контакта, статус 204 |
+| `GET /api/contacts/search?prefix=Ан` | Все контакты с таким началом имени |
+| `GET /api/contacts/count?prefix=Ан` | Число контактов в поддереве |
+| `POST /api/export?format=json` или `format=bin` | Архив текущей схемы v3 |
+| `POST /api/import` | Замена всего справочника после проверки и миграции архива, статус 204 |
+
+Для создания укажите `type`, `name` и `phone`. Для `CORPORATE` нужны также `organization`, `position` и `extension`. Аварийные контакты загружаются из файла. Фильтры `name`, `phone`, `email`, `organization`, `position` и `note` сравнивают строку целиком без учёта регистра. Также доступны `type`, `extension` и `favorite`.
+
+В Trie по имени хранится запись из номера и контакта. Тёзки имеют разные номера. Поиск по ID просматривает записи за O(n), поэтому дополнительный индекс не нужен. При переименовании сервис удаляет старую запись и вставляет новую под одной блокировкой. Номера действуют в текущем сеансе и не входят в форматы ЛР3–4. После импорта или генерации получите актуальные номера через GET.
+
+Ошибки возвращаются в формате ProblemDetail. Код 400 означает ошибку данных или файла, 404 — отсутствие контакта, 409 — передачу ID при создании или несовпадение ID в адресе и теле PUT, 422 — попытку изменить данные только для чтения. Файл будущей версии даёт 400 с полем `code` равным `VERSION_TOO_NEW`. При неудачном импорте прежний справочник сохраняется.
+
+### Проверка в PowerShell
+
+Откройте второй терминал после запуска. При выполнении POST контакт появится в окне автоматически.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api'
+$body = '{"type":"PERSONAL","name":"Анна","phone":"123"}'
+$contact = Invoke-RestMethod "$api/contacts" -Method Post -ContentType 'application/json; charset=utf-8' -Body $body
+Invoke-RestMethod "$api/contacts/$($contact.id)"
+Invoke-RestMethod "$api/contacts/search?prefix=Ан"
+Invoke-RestMethod "$api/contacts/count?prefix=Ан"
+Invoke-RestMethod "$api/contacts?name=Анна&phone=123"
+Invoke-RestMethod "$api/export?format=json" -Method Post | ConvertTo-Json -Depth 4
+```
+
+В адресе `/api/contacts?name=Анна&phone=123` часть после `?` называется строкой запроса. Символ `&` разделяет два фильтра. В адресе `/api/contacts/1` число входит в путь и указывает на конкретную запись.
+
+При запуске Spring создаёт экземпляр `ContactDirectory` благодаря аннотации `@Service`. Такой управляемый объект называют бином. Контроллеры получают его через конструкторы, а JavaFX получает тот же объект через `getBean`. При экспорте `@RequestParam` передаёт значение `format` методу `exportContacts`. Метод получает снимок контактов, собирает `ContactArchive` и возвращает байты выбранного формата. Путь для сохранения выбирает клиент.
+
+Следующий пример сохраняет текущий набор во временную папку и загружает его обратно. Передавайте содержимое файла в теле запроса. Для JSON используйте `application/json`, для BIN — `application/octet-stream`. Формат можно указать явно через `?format=json` или `?format=bin`.
+
+```powershell
+$file = New-TemporaryFile
+Invoke-WebRequest "$api/export?format=bin" -Method Post -OutFile $file.FullName
+Invoke-WebRequest "$api/import" -Method Post -InFile $file.FullName -ContentType 'application/octet-stream'
+```
+
 ## Возможности лабораторной работы №4
 
 | Схема | Поля контакта | Что теряется при экспорте из v3 |
@@ -243,3 +294,4 @@ trie     — собственная структура, снимок узлов 
 Стабильная версия лабораторной работы №1 сохранена в ветке `lab1` и слита в `master`.
 Реализация лабораторной работы №2 завершена, сохранена в ветке `lab2` и слита в `master`; отчёт будет добавлен отдельно.
 Лабораторная работа №3 сохранена в ветке `lab3`. Лабораторная работа №4 реализована в ветке `lab4`, созданной от `lab3`.
+Лабораторная работа №5 реализована в ветке `lab5` от `lab4`.

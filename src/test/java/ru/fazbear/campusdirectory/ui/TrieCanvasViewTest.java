@@ -654,6 +654,24 @@ class TrieCanvasViewTest {
     }
 
     @Test
+    void refreshButtonShowsContactsAddedDirectlyOnFxThread() throws Exception {
+        onFx(() -> {
+            var directory = new ContactDirectory();
+            var app = new ContactDirectoryApp();
+            app.start(stage, directory);
+            directory.add(new PersonalContact("Анна", "123", "", ""));
+            var buttons = (Pane) field(app, "dataActions");
+            buttons.getChildren().stream()
+                    .filter(node -> node instanceof javafx.scene.control.Button)
+                    .map(node -> (javafx.scene.control.Button) node)
+                    .filter(button -> button.getText().equals("Обновить"))
+                    .findFirst().orElseThrow().fire();
+            assertEquals(1, ((TableView<?>) field(app, "table")).getItems().size());
+            return null;
+        });
+    }
+
+    @Test
     void apiCreationRefreshesTableAndTreeWithoutButtonClick() throws Exception {
         try (var server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(DirectoryServer.class)
                 .headless(false).run("--server.port=0");
