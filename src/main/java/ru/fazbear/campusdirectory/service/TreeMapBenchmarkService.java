@@ -35,7 +35,7 @@ public final class TreeMapBenchmarkService {
         }
         long[][] samples = new long[5][MEASUREMENT_RUNS];
         for (int run = -WARMUP_RUNS; run < MEASUREMENT_RUNS; run++) {
-            long[] sample = measure(contacts, prefixes, expectedMatches, cancelled);
+            long[] sample = measureOperationTimes(contacts, prefixes, expectedMatches, cancelled);
             if (run >= 0) {
                 for (int operation = 0; operation < samples.length; operation++) {
                     samples[operation][run] = sample[operation];
@@ -51,7 +51,7 @@ public final class TreeMapBenchmarkService {
                 samples[3][middle], samples[4][middle], PREFIX_OPERATIONS, MEASUREMENT_RUNS);
     }
 
-    private long[] measure(Contact[] contacts, String[] prefixes, long expectedMatches, BooleanSupplier cancelled) {
+    private long[] measureOperationTimes(Contact[] contacts, String[] prefixes, long expectedMatches, BooleanSupplier cancelled) {
         var map = new TreeMap<String, Contact>();
         var times = new long[5];
         long started = System.nanoTime();

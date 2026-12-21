@@ -63,13 +63,13 @@ class TrieCanvasViewTest {
     @ParameterizedTest
     @ValueSource(ints = {2, 3})
     void generationDialogUsesSelectedSchema(int version) throws Exception {
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             return result;
         });
         var generation = new FutureTask<Void>(() -> {
-            invoke(app, "generateContacts");
+            callPrivateMethod(app, "generateContacts");
             return null;
         });
         Platform.runLater(generation);
@@ -82,7 +82,7 @@ class TrieCanvasViewTest {
         });
         generation.get(10, TimeUnit.SECONDS);
         assertTrue(waitForMessageDialog("Готово").contains("Создано контактов: 1"));
-        Contact generated = onFx(() -> ((ContactDirectory) field(app, "directory")).getAll().getFirst());
+        Contact generated = runOnFxThreadAndWait(() -> ((ContactDirectory) field(app, "directory")).getAll().getFirst());
         assertEquals("Позвонить утром", generated.getNote());
         assertEquals(version == 3, generated.isFavorite());
     }
@@ -96,7 +96,7 @@ class TrieCanvasViewTest {
         try (var input = getClass().getResourceAsStream("/serialization/contacts." + format)) {
             java.nio.file.Files.copy(input, file);
         }
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
@@ -107,7 +107,7 @@ class TrieCanvasViewTest {
         });
         assertTrue(answerDialog("Миграция контактов", ButtonType.OK).contains("Файл версии 1. Мигрировать до 3?"));
         waitForOperation(app);
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             assertEquals(4, ((TableView<?>) field(app, "table")).getItems().size());
             assertEquals("", ((TextField) field(app, "prefixField")).getText());
             var directory = (ContactDirectory) field(app, "directory");
@@ -129,18 +129,18 @@ class TrieCanvasViewTest {
         try (var input = getClass().getResourceAsStream("/serialization/invalid-contact." + format)) {
             java.nio.file.Files.copy(input, file);
         }
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
-            invoke(result, "refreshAll");
+            callPrivateMethod(result, "refreshAll");
             invokeArchiveOperation(result, "startArchiveImport", serializer, file);
             return result;
         });
         answerDialog("Миграция контактов", ButtonType.OK);
         String message = waitForMessageDialog("Ошибка");
         assertTrue(message.contains("Телефон"));
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             assertEquals("Keep", ((ContactDirectory) field(app, "directory")).getAll().getFirst().getName());
             assertEquals(1, ((TableView<?>) field(app, "table")).getItems().size());
             assertNull(field(app, "activeTask"));
@@ -154,23 +154,23 @@ class TrieCanvasViewTest {
         try (var input = getClass().getResourceAsStream("/serialization/contacts-v2.json")) {
             java.nio.file.Files.copy(input, file);
         }
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
-            invoke(result, "refreshAll");
+            callPrivateMethod(result, "refreshAll");
             invokeArchiveOperation(result, "startArchiveImport", new JsonContactSerializer(), file);
             return result;
         });
         assertTrue(answerDialog("Миграция контактов", ButtonType.CANCEL).contains("Файл версии 2"));
         waitForOperation(app);
-        assertEquals("Keep", onFx(() -> ((ContactDirectory) field(app, "directory")).getAll().getFirst().getName()));
+        assertEquals("Keep", runOnFxThreadAndWait(() -> ((ContactDirectory) field(app, "directory")).getAll().getFirst().getName()));
     }
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
     void exportWarnsAboutFieldsLostInTheSelectedVersion(int version) throws Exception {
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             return result;
@@ -195,14 +195,14 @@ class TrieCanvasViewTest {
         Serializer<ContactArchive> serializer = format.equals("json")
                 ? new JsonContactSerializer() : new BinaryContactSerializer();
         var file = temporary.resolve("export." + format);
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(result, "directory");
             directory.add(new PersonalContact("Анна", "123", "", ""));
             directory.add(new PersonalContact("Борис", "456", "", ""));
             ((TextField) field(result, "prefixField")).setText("Анна");
-            invoke(result, "findContact");
+            callPrivateMethod(result, "findContact");
             assertEquals(1, ((TableView<?>) field(result, "table")).getItems().size());
             var export = ContactDirectoryApp.class.getDeclaredMethod("startArchiveExport",
                     Serializer.class, java.nio.file.Path.class, int.class);
@@ -213,16 +213,16 @@ class TrieCanvasViewTest {
         });
         assertTrue(waitForMessageDialog("Готово").contains("2"));
         assertEquals(2, serializer.load(file).contacts().size());
-        assertNull(onFx(() -> field(app, "activeTask")));
+        assertNull(runOnFxThreadAndWait(() -> field(app, "activeTask")));
     }
 
     @Test
     void formatComparisonRunsInBackgroundAndKeepsWorkingData() throws Exception {
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
-            invoke(result, "runSerializationBenchmarks");
+            callPrivateMethod(result, "runSerializationBenchmarks");
             assertTrue(field(result, "activeTask") != null);
             return result;
         });
@@ -230,7 +230,7 @@ class TrieCanvasViewTest {
         assertTrue(text.contains("JSON"));
         assertTrue(text.contains("BIN"));
         assertTrue(text.contains("среднее по 5"));
-        assertEquals(1, onFx(() -> ((ContactDirectory) field(app, "directory")).size()));
+        assertEquals(1, runOnFxThreadAndWait(() -> ((ContactDirectory) field(app, "directory")).size()));
     }
 
     private static void invokeArchiveOperation(ContactDirectoryApp app, String name,
@@ -271,7 +271,7 @@ class TrieCanvasViewTest {
                 }
             }
         };
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
@@ -280,13 +280,13 @@ class TrieCanvasViewTest {
         });
         try {
             assertTrue(reading.await(10, TimeUnit.SECONDS));
-            onFx(() -> { ((javafx.concurrent.Task<?>) field(app, "activeTask")).cancel(false); return null; });
+            runOnFxThreadAndWait(() -> { ((javafx.concurrent.Task<?>) field(app, "activeTask")).cancel(false); return null; });
         } finally {
             release.countDown();
         }
         assertTrue(finished.await(10, TimeUnit.SECONDS));
         waitForOperation(app);
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             assertEquals("Keep", ((ContactDirectory) field(app, "directory")).getAll().getFirst().getName());
             assertFalse(((javafx.scene.Node) field(app, "dataActions")).isDisabled());
             return null;
@@ -296,7 +296,7 @@ class TrieCanvasViewTest {
     private static void waitForOperation(ContactDirectoryApp app) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < deadline) {
-            if (onFx(() -> field(app, "activeTask") == null)) {
+            if (runOnFxThreadAndWait(() -> field(app, "activeTask") == null)) {
                 return;
             }
             Thread.sleep(10);
@@ -315,7 +315,7 @@ class TrieCanvasViewTest {
     private static String answerDialog(String title, ButtonType answer, Consumer<DialogPane> prepare) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < deadline) {
-            String text = onFx(() -> {
+            String text = runOnFxThreadAndWait(() -> {
                 for (var window : java.util.List.copyOf(javafx.stage.Window.getWindows())) {
                     if (window instanceof Stage dialog && title.equals(dialog.getTitle())
                             && dialog.getScene().getRoot() instanceof DialogPane pane) {
@@ -337,7 +337,7 @@ class TrieCanvasViewTest {
 
     @Test
     void contactFormKeepsInvalidInputOpenAndSavesTheReturnedInstanceOnce() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var directory = new ContactDirectory();
             var attempts = new java.util.concurrent.atomic.AtomicInteger();
             var form = contactForm(null, contact -> {
@@ -371,7 +371,7 @@ class TrieCanvasViewTest {
 
     @Test
     void editingFormPreservesOriginalOnErrorAndCancel() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var directory = new ContactDirectory();
             var original = new PersonalContact("Анна", "123", "", "");
             directory.add(original);
@@ -408,7 +408,7 @@ class TrieCanvasViewTest {
 
     @Test
     void exactSearchShowsAllFourNamesakesAndExcludesLongerNames() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var app = new ContactDirectoryApp();
             app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
@@ -419,9 +419,9 @@ class TrieCanvasViewTest {
             var input = (TextField) field(app, "prefixField");
             var table = (TableView<?>) field(app, "table");
             input.setText("  АННА ВОЛКОВА  ");
-            invoke(app, "autocomplete");
+            callPrivateMethod(app, "autocomplete");
             assertEquals(5, table.getItems().size());
-            invoke(app, "findContact");
+            callPrivateMethod(app, "findContact");
             assertEquals(4, table.getItems().size());
             assertEquals(directory.findByName("Анна Волкова"), table.getItems());
             assertTrue(((javafx.scene.control.Label) field(app, "statusLabel")).getText().endsWith("4"));
@@ -432,7 +432,7 @@ class TrieCanvasViewTest {
 
     @Test
     void exactSearchReplacesEarlierPrefixResultsAndEnterRunsAutocomplete() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var app = new ContactDirectoryApp();
             app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
@@ -448,19 +448,19 @@ class TrieCanvasViewTest {
             input.fireEvent(new javafx.event.ActionEvent());
             assertEquals(java.util.List.of(anna, annabel), table.getItems());
             input.setText("Missing");
-            invoke(app, "findContact");
+            callPrivateMethod(app, "findContact");
             assertTrue(table.getItems().isEmpty());
             assertTrue(table.getSelectionModel().isEmpty());
             input.setText("Zoe");
-            invoke(app, "findContact");
+            callPrivateMethod(app, "findContact");
             assertEquals(java.util.List.of(zoe), table.getItems());
             assertSame(zoe, table.getSelectionModel().getSelectedItem());
             input.setText("Anna");
             input.fireEvent(new javafx.event.ActionEvent());
             assertEquals(java.util.List.of(anna, annabel), table.getItems());
-            invoke(app, "findContact");
+            callPrivateMethod(app, "findContact");
             assertEquals(java.util.List.of(anna), table.getItems());
-            invoke(app, "refreshAll");
+            callPrivateMethod(app, "refreshAll");
             assertEquals(3, table.getItems().size());
             return null;
         });
@@ -468,7 +468,7 @@ class TrieCanvasViewTest {
 
     @Test
     void csvChooserStartsInSamplesAndRemembersAnExistingDirectory() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var app = new ContactDirectoryApp();
             var method = ContactDirectoryApp.class.getDeclaredMethod("csvChooser", String.class);
             method.setAccessible(true);
@@ -490,10 +490,10 @@ class TrieCanvasViewTest {
 
     @Test
     void comparisonRunsInBackgroundAndShowsBothStoresAndBothSizes() throws Exception {
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
-            invoke(result, "runBenchmarks");
+            callPrivateMethod(result, "runBenchmarks");
             assertTrue(field(result, "activeTask") != null);
             assertTrue(((javafx.scene.Node) field(result, "dataActions")).isDisabled());
             return result;
@@ -502,29 +502,29 @@ class TrieCanvasViewTest {
         assertTrue(text.contains("Trie"));
         assertTrue(text.contains("TreeMap"));
         assertTrue(text.replaceAll("[^0-9\\n]", "").contains("100000"));
-        assertTrue(onFx(() -> field(app, "activeTask") == null));
+        assertTrue(runOnFxThreadAndWait(() -> field(app, "activeTask") == null));
     }
 
     @Test
     void concurrentExperimentShowsResultsAndKeepsDirectoryUntouched() throws Exception {
-        var app = onFx(() -> {
+        var app = runOnFxThreadAndWait(() -> {
             var result = new ContactDirectoryApp();
             result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
-            invoke(result, "runConcurrencyExperiment");
+            callPrivateMethod(result, "runConcurrencyExperiment");
             return result;
         });
         String text = waitForResultDialog("Конкурентная запись");
         assertTrue(text.contains("Без синхронизации"));
         assertTrue(text.contains("С synchronized"));
         assertTrue(text.contains("16000"));
-        assertEquals(1, onFx(() -> ((ContactDirectory) field(app, "directory")).size()));
+        assertEquals(1, runOnFxThreadAndWait(() -> ((ContactDirectory) field(app, "directory")).size()));
     }
 
     private static String waitForResultDialog(String title) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (System.nanoTime() < deadline) {
-            String text = onFx(() -> {
+            String text = runOnFxThreadAndWait(() -> {
                 for (var window : java.util.List.copyOf(javafx.stage.Window.getWindows())) {
                     if (window instanceof Stage dialog && title.equals(dialog.getTitle())
                             && dialog.getScene().getRoot() instanceof javafx.scene.control.DialogPane pane) {
@@ -545,7 +545,7 @@ class TrieCanvasViewTest {
 
     @Test
     void wideViewportIsFullyCoveredWithoutOversizedTexture() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var trie = new SynchronizedTrie<Contact>(Contact::getName, Contact[]::new);
             for (var contact : new ContactGenerator().generate(1000)) {
                 trie.add(contact);
@@ -561,14 +561,14 @@ class TrieCanvasViewTest {
             assertTrue(scroll.getViewportBounds().getWidth() > 3000);
             assertTrue(canvas.getWidth() <= 2048);
             assertEquals(scroll.getViewportBounds().getWidth(), canvas.getBoundsInParent().getWidth(), 0.1);
-            assertDrawn(canvas);
+            assertCanvasNotEmpty(canvas);
             return null;
         });
     }
 
     @Test
     void windowCannotCloseWhileBackgroundOperationIsActive() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var app = new ContactDirectoryApp();
             app.start(stage, new ContactDirectory());
             var active = ContactDirectoryApp.class.getDeclaredField("activeTask");
@@ -590,25 +590,25 @@ class TrieCanvasViewTest {
 
     @Test
     void refreshAndSearchKeepTheSelectedTableSortOrder() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var app = new ContactDirectoryApp();
             app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
             directory.add(new PersonalContact("Anna", "123", "", ""));
             directory.add(new PersonalContact("Zoe", "456", "", ""));
-            invoke(app, "refreshAll");
+            callPrivateMethod(app, "refreshAll");
             var table = (TableView<?>) field(app, "table");
             sortByNameDescending(table);
-            invoke(app, "refreshAll");
+            callPrivateMethod(app, "refreshAll");
             assertEquals("Zoe", ((PersonalContact) table.getItems().getFirst()).getName());
             ((TextField) field(app, "prefixField")).setText("");
-            invoke(app, "autocomplete");
+            callPrivateMethod(app, "autocomplete");
             assertEquals("Zoe", ((PersonalContact) table.getItems().getFirst()).getName());
             ((TextField) field(app, "prefixField")).setText("Anna");
-            invoke(app, "findContact");
+            callPrivateMethod(app, "findContact");
             assertEquals(1, table.getItems().size());
             assertEquals("Anna", ((PersonalContact) table.getItems().getFirst()).getName());
-            invoke(app, "refreshAll");
+            callPrivateMethod(app, "refreshAll");
             assertEquals("Zoe", ((PersonalContact) table.getItems().getFirst()).getName());
             return null;
         });
@@ -616,7 +616,7 @@ class TrieCanvasViewTest {
 
     @Test
     void selectingEqualContactKeepsItsIdentity() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var app = new ContactDirectoryApp();
             app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
@@ -624,7 +624,7 @@ class TrieCanvasViewTest {
             var second = new PersonalContact("Anna", "123", "", "");
             directory.add(first);
             directory.add(second);
-            invoke(app, "refreshAll");
+            callPrivateMethod(app, "refreshAll");
             var method = ContactDirectoryApp.class.getDeclaredMethod("selectContact",
                     ru.fazbear.campusdirectory.model.Contact.class);
             method.setAccessible(true);
@@ -647,7 +647,7 @@ class TrieCanvasViewTest {
         return field.get(app);
     }
 
-    private static void invoke(ContactDirectoryApp app, String name) throws Exception {
+    private static void callPrivateMethod(ContactDirectoryApp app, String name) throws Exception {
         var method = ContactDirectoryApp.class.getDeclaredMethod(name);
         method.setAccessible(true);
         method.invoke(app);
@@ -655,7 +655,7 @@ class TrieCanvasViewTest {
 
     @Test
     void refreshButtonShowsContactsAddedDirectlyOnFxThread() throws Exception {
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             var directory = new ContactDirectory();
             var app = new ContactDirectoryApp();
             app.start(stage, directory);
@@ -677,7 +677,7 @@ class TrieCanvasViewTest {
                 .headless(false).run("--server.port=0");
              var client = HttpClient.newHttpClient()) {
             var directory = server.getBean(ContactDirectory.class);
-            var app = onFx(() -> {
+            var app = runOnFxThreadAndWait(() -> {
                 var window = new ContactDirectoryApp();
                 window.start(stage, directory);
                 return window;
@@ -688,7 +688,7 @@ class TrieCanvasViewTest {
                             {"type":"PERSONAL","name":"Анна","phone":"123"}
                             """)).build();
             assertEquals(201, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
-            onFx(() -> {
+            runOnFxThreadAndWait(() -> {
                 var table = (TableView<?>) field(app, "table");
                 assertSame(directory.findFirstByName("Анна"), table.getItems().getFirst());
                 var view = (TrieCanvasView) field(app, "trieView");
@@ -704,12 +704,12 @@ class TrieCanvasViewTest {
         var ready = new CountDownLatch(1);
         Platform.startup(ready::countDown);
         assertTrue(ready.await(10, TimeUnit.SECONDS));
-        onFx(() -> { stage = new Stage(); return null; });
+        runOnFxThreadAndWait(() -> { stage = new Stage(); return null; });
     }
 
     @AfterAll
     static void stopJavaFx() throws Exception {
-        onFx(() -> { stage.hide(); return null; });
+        runOnFxThreadAndWait(() -> { stage.hide(); return null; });
         Platform.exit();
     }
 
@@ -719,14 +719,14 @@ class TrieCanvasViewTest {
         for (var contact : new ContactGenerator().generate(10_000)) {
             trie.add(contact);
         }
-        TrieCanvasView view = onFx(() -> {
+        TrieCanvasView view = runOnFxThreadAndWait(() -> {
             var result = new TrieCanvasView();
             stage.setScene(new Scene(result, 800, 600));
             stage.show();
             result.setSnapshot(trie.snapshot(500));
             return result;
         });
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             view.applyCss();
             view.layout();
             ScrollPane scroll = (ScrollPane) view.getChildren().get(1);
@@ -736,10 +736,10 @@ class TrieCanvasViewTest {
             assertTrue(canvas.getWidth() <= 2048);
             assertTrue(canvas.getHeight() <= 2048);
             assertTrue(canvas.getWidth() < area.getPrefWidth());
-            assertDrawn(canvas);
+            assertCanvasNotEmpty(canvas);
             scroll.setHvalue(1);
             assertTrue(canvas.getLayoutX() > 10_000);
-            assertDrawn(canvas);
+            assertCanvasNotEmpty(canvas);
             return null;
         });
     }
@@ -748,14 +748,14 @@ class TrieCanvasViewTest {
     void scrollsToBottomOfLongKeyWithoutAllocatingFullHeightCanvas() throws Exception {
         var trie = new SynchronizedTrie<Contact>(Contact::getName, Contact[]::new);
         trie.add(new PersonalContact("a".repeat(256), "123", "", ""));
-        TrieCanvasView view = onFx(() -> {
+        TrieCanvasView view = runOnFxThreadAndWait(() -> {
             var result = new TrieCanvasView();
             stage.setScene(new Scene(result, 800, 600));
             stage.show();
             result.setSnapshot(trie.snapshot(500, 128));
             return result;
         });
-        onFx(() -> {
+        runOnFxThreadAndWait(() -> {
             view.applyCss();
             view.layout();
             ScrollPane scroll = (ScrollPane) view.getChildren().get(1);
@@ -765,12 +765,12 @@ class TrieCanvasViewTest {
             assertTrue(area.getPrefHeight() > 10_000);
             assertTrue(canvas.getLayoutY() > 9000);
             assertTrue(canvas.getHeight() <= 2048);
-            assertDrawn(canvas);
+            assertCanvasNotEmpty(canvas);
             return null;
         });
     }
 
-    private static void assertDrawn(Canvas canvas) {
+    private static void assertCanvasNotEmpty(Canvas canvas) {
         var image = canvas.snapshot(null, null);
         int colouredPixels = 0;
         for (int y = 0; y < (int) image.getHeight(); y += 3) {
@@ -784,7 +784,7 @@ class TrieCanvasViewTest {
         assertTrue(colouredPixels > 100, "Canvas must contain rendered nodes or edges");
     }
 
-    private static <T> T onFx(Callable<T> action) throws Exception {
+    private static <T> T runOnFxThreadAndWait(Callable<T> action) throws Exception {
         var task = new FutureTask<>(action);
         Platform.runLater(task);
         return task.get(15, TimeUnit.SECONDS);

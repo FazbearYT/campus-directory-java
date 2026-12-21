@@ -23,7 +23,7 @@ public final class TrieBenchmarkService {
 
         Contact[] contacts = generator.generateForBenchmark(contactCount, cancelled);
         for (int run = 0; run < WARMUP_RUNS; run++) {
-            measure(contacts, cancelled);
+            measureOperationTimes(contacts, cancelled);
         }
         var insertion = new long[MEASUREMENT_RUNS];
         var search = new long[MEASUREMENT_RUNS];
@@ -31,7 +31,7 @@ public final class TrieBenchmarkService {
         var autocomplete = new long[MEASUREMENT_RUNS];
         var subtreeCount = new long[MEASUREMENT_RUNS];
         for (int run = 0; run < MEASUREMENT_RUNS; run++) {
-            TrieBenchmarkResult sample = measure(contacts, cancelled);
+            TrieBenchmarkResult sample = measureOperationTimes(contacts, cancelled);
             insertion[run] = sample.insertionNanos();
             search[run] = sample.searchNanos();
             removal[run] = sample.removalNanos();
@@ -44,7 +44,7 @@ public final class TrieBenchmarkService {
                 MEASUREMENT_RUNS);
     }
 
-    private TrieBenchmarkResult measure(Contact[] contacts, BooleanSupplier cancelled) {
+    private TrieBenchmarkResult measureOperationTimes(Contact[] contacts, BooleanSupplier cancelled) {
         var trie = new SynchronizedTrie<Contact>(Contact::getName, Contact[]::new);
 
         long insertionStarted = System.nanoTime();

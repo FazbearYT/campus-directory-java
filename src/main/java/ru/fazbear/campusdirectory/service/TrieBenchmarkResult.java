@@ -29,28 +29,4 @@ public record TrieBenchmarkResult(
     public double subtreeCountMicrosPerOperation() {
         return subtreeCountNanos / (additionalOperationCount * 1_000.0);
     }
-
-    public double insertionMillis() {
-        return toMillis(insertionNanos);
-    }
-
-    public double searchMillis() {
-        return toMillis(searchNanos);
-    }
-
-    public double removalMillis() {
-        return toMillis(removalNanos);
-    }
-
-    public double autocompleteMillis() {
-        return toMillis(autocompleteNanos);
-    }
-
-    public double subtreeCountMillis() {
-        return toMillis(subtreeCountNanos);
-    }
-
-    private double toMillis(long nanoseconds) {
-        return nanoseconds / 1_000_000.0;
-    }
 }
