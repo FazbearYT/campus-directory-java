@@ -57,7 +57,7 @@ class TrieCanvasViewTest {
     void generationDialogUsesSelectedSchema(int version) throws Exception {
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             return result;
         });
         var generation = new FutureTask<Void>(() -> {
@@ -90,7 +90,7 @@ class TrieCanvasViewTest {
         }
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
             ((TextField) field(result, "prefixField")).setText("Keep");
             invokeArchiveOperation(result, "startArchiveImport", serializer, file);
@@ -123,7 +123,7 @@ class TrieCanvasViewTest {
         }
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
             invoke(result, "refreshAll");
             invokeArchiveOperation(result, "startArchiveImport", serializer, file);
@@ -148,7 +148,7 @@ class TrieCanvasViewTest {
         }
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
             invoke(result, "refreshAll");
             invokeArchiveOperation(result, "startArchiveImport", new JsonContactSerializer(), file);
@@ -164,7 +164,7 @@ class TrieCanvasViewTest {
     void exportWarnsAboutFieldsLostInTheSelectedVersion(int version) throws Exception {
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             return result;
         });
         var export = new FutureTask<Void>(() -> {
@@ -189,7 +189,7 @@ class TrieCanvasViewTest {
         var file = temporary.resolve("export." + format);
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(result, "directory");
             directory.add(new PersonalContact("Анна", "123", "", ""));
             directory.add(new PersonalContact("Борис", "456", "", ""));
@@ -212,7 +212,7 @@ class TrieCanvasViewTest {
     void formatComparisonRunsInBackgroundAndKeepsWorkingData() throws Exception {
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
             invoke(result, "runSerializationBenchmarks");
             assertTrue(field(result, "activeTask") != null);
@@ -264,7 +264,7 @@ class TrieCanvasViewTest {
         };
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
             invokeArchiveOperation(result, "startArchiveImport", serializer, temporary.resolve("cancel.json"));
             return result;
@@ -401,7 +401,7 @@ class TrieCanvasViewTest {
     void exactSearchShowsAllFourNamesakesAndExcludesLongerNames() throws Exception {
         onFx(() -> {
             var app = new ContactDirectoryApp();
-            app.start(stage);
+            app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
             for (int index = 0; index < 4; index++) {
                 directory.add(new PersonalContact("Анна Волкова", "123" + index, "", ""));
@@ -425,7 +425,7 @@ class TrieCanvasViewTest {
     void exactSearchReplacesEarlierPrefixResultsAndEnterRunsAutocomplete() throws Exception {
         onFx(() -> {
             var app = new ContactDirectoryApp();
-            app.start(stage);
+            app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
             var anna = new PersonalContact("Anna", "123", "", "");
             var annabel = new PersonalContact("Annabel", "456", "", "");
@@ -483,7 +483,7 @@ class TrieCanvasViewTest {
     void comparisonRunsInBackgroundAndShowsBothStoresAndBothSizes() throws Exception {
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             invoke(result, "runBenchmarks");
             assertTrue(field(result, "activeTask") != null);
             assertTrue(((javafx.scene.Node) field(result, "dataActions")).isDisabled());
@@ -500,7 +500,7 @@ class TrieCanvasViewTest {
     void concurrentExperimentShowsResultsAndKeepsDirectoryUntouched() throws Exception {
         var app = onFx(() -> {
             var result = new ContactDirectoryApp();
-            result.start(stage);
+            result.start(stage, new ContactDirectory());
             ((ContactDirectory) field(result, "directory")).add(new PersonalContact("Keep", "123", "", ""));
             invoke(result, "runConcurrencyExperiment");
             return result;
@@ -561,7 +561,7 @@ class TrieCanvasViewTest {
     void windowCannotCloseWhileBackgroundOperationIsActive() throws Exception {
         onFx(() -> {
             var app = new ContactDirectoryApp();
-            app.start(stage);
+            app.start(stage, new ContactDirectory());
             var active = ContactDirectoryApp.class.getDeclaredField("activeTask");
             active.setAccessible(true);
             active.set(app, new javafx.concurrent.Task<Void>() {
@@ -583,7 +583,7 @@ class TrieCanvasViewTest {
     void refreshAndSearchKeepTheSelectedTableSortOrder() throws Exception {
         onFx(() -> {
             var app = new ContactDirectoryApp();
-            app.start(stage);
+            app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
             directory.add(new PersonalContact("Anna", "123", "", ""));
             directory.add(new PersonalContact("Zoe", "456", "", ""));
@@ -609,7 +609,7 @@ class TrieCanvasViewTest {
     void selectingEqualContactKeepsItsIdentity() throws Exception {
         onFx(() -> {
             var app = new ContactDirectoryApp();
-            app.start(stage);
+            app.start(stage, new ContactDirectory());
             var directory = (ContactDirectory) field(app, "directory");
             var first = new PersonalContact("Anna", "123", "", "");
             var second = new PersonalContact("Anna", "123", "", "");

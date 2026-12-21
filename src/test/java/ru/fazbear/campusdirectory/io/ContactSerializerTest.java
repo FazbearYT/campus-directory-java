@@ -64,7 +64,7 @@ class ContactSerializerTest {
                 new PersonalContact("Анна Ёлкина", "456", "", ""));
     }
 
-    private Path fixture(String name) throws Exception {
+    private Path copyTestFile(String name) throws Exception {
         Path copy = temporary.resolve(name);
         try (var input = getClass().getResourceAsStream("/serialization/" + name)) {
             Files.copy(input, copy);
@@ -75,14 +75,14 @@ class ContactSerializerTest {
     @ParameterizedTest
     @MethodSource("serializers")
     void loadsIndependentReferenceFileWithEverySubtype(Serializer<ContactArchive> serializer) throws Exception {
-        ContactArchive legacy = serializer.load(fixture("contacts." + serializer.format()));
+        ContactArchive legacy = serializer.load(copyTestFile("contacts." + serializer.format()));
         assertEquals(ContactArchive.from(referenceContacts()), legacy.migrateToCurrent());
     }
 
     @ParameterizedTest
     @MethodSource("serializers")
     void migratesV2WithoutLosingNote(Serializer<ContactArchive> serializer) throws Exception {
-        ContactArchive versionTwo = serializer.load(fixture("contacts-v2." + serializer.format()));
+        ContactArchive versionTwo = serializer.load(copyTestFile("contacts-v2." + serializer.format()));
         var expected = new PersonalContact("Анна", "123", "", "", "Позвонить утром", false);
         assertEquals(ContactArchive.from(List.of(expected)), versionTwo.migrateToCurrent());
     }
@@ -95,9 +95,9 @@ class ContactSerializerTest {
         serializer.save(ContactArchive.from(List.of(contact)).downgradeTo(2), file);
         if ("json".equals(serializer.format())) {
             var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            assertEquals(mapper.readTree(fixture("contacts-v2.json").toFile()), mapper.readTree(file.toFile()));
+            assertEquals(mapper.readTree(copyTestFile("contacts-v2.json").toFile()), mapper.readTree(file.toFile()));
         } else {
-            assertArrayEquals(Files.readAllBytes(fixture("contacts-v2.bin")), Files.readAllBytes(file));
+            assertArrayEquals(Files.readAllBytes(copyTestFile("contacts-v2.bin")), Files.readAllBytes(file));
         }
     }
 
@@ -111,9 +111,9 @@ class ContactSerializerTest {
         serializer.save(ContactArchive.from(contacts).downgradeTo(1), file);
         if ("json".equals(serializer.format())) {
             var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            assertEquals(mapper.readTree(fixture("contacts.json").toFile()), mapper.readTree(file.toFile()));
+            assertEquals(mapper.readTree(copyTestFile("contacts.json").toFile()), mapper.readTree(file.toFile()));
         } else {
-            assertArrayEquals(Files.readAllBytes(fixture("contacts.bin")), Files.readAllBytes(file));
+            assertArrayEquals(Files.readAllBytes(copyTestFile("contacts.bin")), Files.readAllBytes(file));
         }
     }
 
@@ -143,7 +143,7 @@ class ContactSerializerTest {
     @ParameterizedTest
     @MethodSource("serializers")
     void emptyArchiveReplacesAnExistingFile(Serializer<ContactArchive> serializer) throws Exception {
-        Path file = fixture("contacts." + serializer.format());
+        Path file = copyTestFile("contacts." + serializer.format());
         var empty = ContactArchive.from(List.of());
         serializer.save(empty, file);
         assertEquals(empty, serializer.load(file));
@@ -161,7 +161,7 @@ class ContactSerializerTest {
     @ParameterizedTest
     @MethodSource("serializers")
     void rebuildsSearchableTrieAndKeepsEmergencyReadOnly(Serializer<ContactArchive> serializer) throws Exception {
-        var directory = new ContactFileService().load(serializer, fixture("contacts." + serializer.format()),
+        var directory = new ContactFileService().load(serializer, copyTestFile("contacts." + serializer.format()),
                 () -> false, completed -> { });
         assertEquals(4, directory.size());
         assertEquals(2, directory.countByPrefix("АННА"));
@@ -185,7 +185,7 @@ class ContactSerializerTest {
     @ParameterizedTest
     @MethodSource("serializers")
     void rejectsTruncatedReferenceFile(Serializer<ContactArchive> serializer) throws Exception {
-        Path file = fixture("contacts." + serializer.format());
+        Path file = copyTestFile("contacts." + serializer.format());
         byte[] bytes = Files.readAllBytes(file);
         Files.write(file, java.util.Arrays.copyOf(bytes, bytes.length / 2));
         assertThrows(IOException.class, () -> serializer.load(file));
@@ -194,14 +194,14 @@ class ContactSerializerTest {
     @ParameterizedTest
     @MethodSource("serializers")
     void rejectsFutureVersion(Serializer<ContactArchive> serializer) throws Exception {
-        assertThrows(IOException.class, () -> serializer.load(fixture("future." + serializer.format())));
+        assertThrows(IOException.class, () -> serializer.load(copyTestFile("future." + serializer.format())));
     }
 
     @ParameterizedTest
     @MethodSource("serializers")
     void invalidContactFailsBeforePublishingNewDirectory(Serializer<ContactArchive> serializer) throws Exception {
         assertThrows(ContactValidationException.class, () -> new ContactFileService().load(serializer,
-                fixture("invalid-contact." + serializer.format()), () -> false, completed -> { }));
+                copyTestFile("invalid-contact." + serializer.format()), () -> false, completed -> { }));
     }
 
     @ParameterizedTest
@@ -209,7 +209,7 @@ class ContactSerializerTest {
     void cancellationAtFinalProgressDoesNotReturnReplacement(Serializer<ContactArchive> serializer) throws Exception {
         var cancelled = new AtomicBoolean();
         assertThrows(CancellationException.class, () -> new ContactFileService().load(serializer,
-                fixture("contacts." + serializer.format()), cancelled::get, completed -> cancelled.set(true)));
+                copyTestFile("contacts." + serializer.format()), cancelled::get, completed -> cancelled.set(true)));
     }
 
     @ParameterizedTest
@@ -221,13 +221,13 @@ class ContactSerializerTest {
 
     @Test
     void reportsBrokenJsonFixture() throws Exception {
-        assertThrows(IOException.class, () -> new JsonContactSerializer().load(fixture("broken.json")));
+        assertThrows(IOException.class, () -> new JsonContactSerializer().load(copyTestFile("broken.json")));
     }
 
     @ParameterizedTest
     @MethodSource("serializers")
     void appendingDataIsRejected(Serializer<ContactArchive> serializer) throws Exception {
-        Path file = fixture("contacts." + serializer.format());
+        Path file = copyTestFile("contacts." + serializer.format());
         Files.writeString(file, "{}", java.nio.file.StandardOpenOption.APPEND);
         assertThrows(IOException.class, () -> serializer.load(file));
     }
@@ -246,7 +246,7 @@ class ContactSerializerTest {
 
     @Test
     void failedAtomicWritePreservesPreviousFile() throws Exception {
-        Path file = fixture("contacts.json");
+        Path file = copyTestFile("contacts.json");
         byte[] previous = Files.readAllBytes(file);
         assertThrows(IOException.class, () -> AtomicFile.write(file, temporaryFile -> {
             Files.writeString(temporaryFile, "partial");
@@ -274,7 +274,7 @@ class ContactSerializerTest {
     @ParameterizedTest
     @ValueSource(strings = {"missing-name", "null-name", "unknown-type", "missing-extension", "fractional-extension"})
     void rejectsMalformedJsonContact(String mutation) throws Exception {
-        String json = Files.readString(fixture("contacts.json"));
+        String json = Files.readString(copyTestFile("contacts.json"));
         json = switch (mutation) {
             case "missing-name" -> json.replace("\"name\":\"Анна Ёлкина\",", "");
             case "null-name" -> json.replace("\"name\":\"Анна Ёлкина\"", "\"name\":null");
@@ -313,7 +313,7 @@ class ContactSerializerTest {
     @ParameterizedTest
     @ValueSource(ints = {0, 4, 8, 12})
     void rejectsInvalidBinaryHeaderOrLength(int offset) throws Exception {
-        Path file = fixture("contacts.bin");
+        Path file = copyTestFile("contacts.bin");
         byte[] bytes = Files.readAllBytes(file);
         ByteBuffer.wrap(bytes).putInt(offset, -1);
         Files.write(file, bytes);
@@ -322,7 +322,7 @@ class ContactSerializerTest {
 
     @Test
     void rejectsMalformedUtf8InBinaryFile() throws Exception {
-        Path file = fixture("contacts.bin");
+        Path file = copyTestFile("contacts.bin");
         byte[] bytes = Files.readAllBytes(file);
         bytes[16] = (byte) 0xff;
         Files.write(file, bytes);

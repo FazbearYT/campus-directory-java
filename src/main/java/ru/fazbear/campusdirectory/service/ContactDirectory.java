@@ -1,9 +1,14 @@
 package ru.fazbear.campusdirectory.service;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+
+import org.springframework.stereotype.Service;
 
 import ru.fazbear.campusdirectory.model.Contact;
 import ru.fazbear.campusdirectory.model.ContactValidator;
@@ -11,63 +16,135 @@ import ru.fazbear.campusdirectory.model.Editable;
 import ru.fazbear.campusdirectory.trie.SynchronizedTrie;
 import ru.fazbear.campusdirectory.trie.TrieNodeSnapshot;
 
+@Service
 public final class ContactDirectory {
-    private SynchronizedTrie<Contact> contacts = new SynchronizedTrie<Contact>(Contact::getName, Contact[]::new);
+    public record Entry(long id, Contact contact) {
+        private static final AtomicLong lastId = new AtomicLong();
+
+        Entry(Contact contact) {
+            this(lastId.incrementAndGet(), contact);
+        }
+    }
+
+    private SynchronizedTrie<Entry> contacts = newTrie();
+    private Runnable onChange = () -> { };
+
+    private static SynchronizedTrie<Entry> newTrie() {
+        return new SynchronizedTrie<>(entry -> entry.contact().getName(), Entry[]::new);
+    }
+
+    public synchronized void setOnChange(Runnable onChange) {
+        this.onChange = onChange;
+    }
+
+    public synchronized void replaceWith(ContactDirectory prepared) {
+        contacts = prepared.contacts;
+        onChange.run();
+    }
+
+    public synchronized Entry[] entries() {
+        return contacts.getAll();
+    }
 
     public List<Contact> getAll() {
-        return List.of(contacts.getAll());
+        return Arrays.stream(entries()).map(Entry::contact).toList();
     }
 
-    public void add(Contact contact) {
+    public Entry findById(long id) {
+        for (Entry entry : entries()) {
+            if (entry.id() == id) {
+                return entry;
+            }
+        }
+        throw new NoSuchElementException("Контакт с номером " + id + " не найден");
+    }
+
+    private Entry findSelected(Contact selected) {
+        for (Entry entry : contacts.findExact(selected.getName())) {
+            if (entry.contact() == selected) {
+                return entry;
+            }
+        }
+        throw new IllegalArgumentException("Контакт уже изменён или удалён. Выберите его заново.");
+    }
+
+    public synchronized Entry add(Contact contact) {
         requireEditable(contact);
         requireValid(contact);
-        contacts.add(contact);
+        var entry = new Entry(contact);
+        contacts.add(entry);
+        onChange.run();
+        return entry;
     }
 
-    public void update(int index, Contact replacement) {
-        update(getAll().get(index), replacement);
+    public synchronized void update(int index, Contact replacement) {
+        update(entries()[index], replacement);
     }
 
-    public void update(Contact current, Contact replacement) {
-        requireEditable(current);
+    public synchronized void update(Contact selected, Contact replacement) {
+        update(findSelected(selected), replacement);
+    }
+
+    public synchronized Entry updateById(long id, Contact replacement) {
+        return update(findById(id), replacement);
+    }
+
+    private Entry update(Entry current, Contact replacement) {
+        requireEditable(current.contact());
         requireEditable(replacement);
         requireValid(replacement);
-        if (!contacts.remove(current)) {
-            throw new IllegalStateException("Изменяемый контакт не найден");
-        }
-        contacts.add(replacement);
+        var updated = new Entry(current.id(), replacement);
+        contacts.remove(current);
+        contacts.add(updated);
+        onChange.run();
+        return updated;
     }
 
-    public boolean remove(Contact contact) {
-        requireEditable(contact);
-        return contacts.remove(contact);
+    public synchronized boolean remove(Contact contact) {
+        return remove(findSelected(contact));
     }
 
-    public Contact findFirstByName(String name) {
-        return contacts.findFirst(name);
+    public synchronized void removeById(long id) {
+        remove(findById(id));
     }
 
-    public List<Contact> findByName(String name) {
-        return List.of(contacts.findExact(name));
+    private boolean remove(Entry entry) {
+        requireEditable(entry.contact());
+        boolean removed = contacts.remove(entry);
+        onChange.run();
+        return removed;
+    }
+
+    public synchronized Contact findFirstByName(String name) {
+        Entry first = contacts.findFirst(name);
+        return first == null ? null : first.contact();
+    }
+
+    public synchronized List<Contact> findByName(String name) {
+        return Arrays.stream(contacts.findExact(name)).map(Entry::contact).toList();
+    }
+
+    public synchronized Entry[] findByPrefix(String prefix) {
+        return contacts.autocomplete(prefix);
     }
 
     public List<Contact> autocomplete(String prefix) {
-        return List.of(contacts.autocomplete(prefix));
+        return Arrays.stream(findByPrefix(prefix)).map(Entry::contact).toList();
     }
 
-    public int countByPrefix(String prefix) {
+    public synchronized int countByPrefix(String prefix) {
         return contacts.countByPrefix(prefix);
     }
 
-    public TrieNodeSnapshot getTrieSnapshot() {
+    public synchronized TrieNodeSnapshot getTrieSnapshot() {
         return contacts.snapshot();
     }
 
-    public TrieNodeSnapshot getTrieSnapshot(int maximumNodes) {
+    public synchronized TrieNodeSnapshot getTrieSnapshot(int maximumNodes) {
         return contacts.snapshot(maximumNodes);
     }
 
-    public TrieNodeSnapshot getTrieSnapshot(int maximumNodes, int maximumDepth) {
+    public synchronized TrieNodeSnapshot getTrieSnapshot(int maximumNodes, int maximumDepth) {
         return contacts.snapshot(maximumNodes, maximumDepth);
     }
 
@@ -80,14 +157,14 @@ public final class ContactDirectory {
             BooleanSupplier cancelled,
             IntConsumer progress
     ) {
-        var replacement = new SynchronizedTrie<Contact>(Contact::getName, Contact[]::new);
+        var replacement = newTrie();
         for (int index = 0; index < loadedContacts.size(); index++) {
             if (cancelled.getAsBoolean()) {
                 throw new CancellationException("Построение Trie отменено");
             }
             Contact contact = loadedContacts.get(index);
             requireValid(contact);
-            replacement.add(contact);
+            replacement.add(new Entry(contact));
             if ((index + 1) % 100 == 0 || index + 1 == loadedContacts.size()) {
                 progress.accept(index + 1);
             }
@@ -95,16 +172,19 @@ public final class ContactDirectory {
         if (cancelled.getAsBoolean()) {
             throw new CancellationException("Построение Trie отменено");
         }
-        contacts = replacement;
+        synchronized (this) {
+            contacts = replacement;
+            onChange.run();
+        }
     }
 
-    public int size() {
+    public synchronized int size() {
         return contacts.size();
     }
 
     private void requireEditable(Contact contact) {
         if (!(contact instanceof Editable)) {
-            throw new IllegalArgumentException("Контакт доступен только для чтения");
+            throw new ReadOnlyContactException();
         }
     }
 

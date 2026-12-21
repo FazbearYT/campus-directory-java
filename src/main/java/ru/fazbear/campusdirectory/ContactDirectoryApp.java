@@ -8,7 +8,11 @@ import java.util.Locale;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
@@ -67,7 +71,8 @@ public final class ContactDirectoryApp extends Application {
     private static final int MAXIMUM_GENERATED_CONTACTS = 100_000;
     private static final List<Integer> SCHEMA_VERSIONS = List.of(3, 2, 1);
 
-    private ContactDirectory directory = new ContactDirectory();
+    private ConfigurableApplicationContext spring;
+    private ContactDirectory directory;
     private final ContactCsvService csvService = new ContactCsvService();
     private final List<Serializer<ContactArchive>> serializers = List.of(
             new JsonContactSerializer(), new BinaryContactSerializer());
@@ -87,14 +92,35 @@ public final class ContactDirectoryApp extends Application {
     private File csvDirectory;
 
     @Override
+    public void init() {
+        spring = new SpringApplicationBuilder(DirectoryServer.class).headless(false)
+                .run(getParameters().getRaw().toArray(String[]::new));
+    }
+
+    @Override
+    public void stop() {
+        spring.close();
+    }
+
+    @Override
     public void start(Stage stage) {
+        start(stage, spring.getBean(ContactDirectory.class));
+    }
+
+    public void start(Stage stage, ContactDirectory directory) {
+        this.directory = directory;
+        directory.setOnChange(() -> {
+            if (!Platform.isFxApplicationThread()) {
+                Platform.runLater(this::refreshAll);
+            }
+        });
         this.stage = stage;
         configureTable();
 
         var title = new Label("Справочник контактов");
         title.setStyle("-fx-font-size: 24px; -fx-font-weight: bold;");
         var subtitle = new Label(
-                "Лабораторная №4 · версии форматов JSON и BIN"
+                "Лабораторная №5 · Spring Boot и REST API"
         );
         subtitle.setStyle("-fx-text-fill: #5f6368;");
         var header = new VBox(4, title, subtitle);
@@ -125,7 +151,7 @@ public final class ContactDirectoryApp extends Application {
         root.setBottom(footer);
 
         refreshAll();
-        stage.setTitle("Campus Directory — лабораторная работа №3");
+        stage.setTitle("Campus Directory — лабораторная работа №5");
         stage.setMinWidth(1120);
         stage.setMinHeight(680);
         stage.setScene(new Scene(root, 1500, 860));
@@ -139,6 +165,8 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void configureDataActions() {
+        Button refreshButton = new Button("Обновить");
+        refreshButton.setOnAction(event -> refreshAll());
         Button addButton = new Button("Добавить");
         Button editButton = new Button("Изменить");
         Button deleteButton = new Button("Удалить");
@@ -174,7 +202,7 @@ public final class ContactDirectoryApp extends Application {
         formatsButton.setOnAction(event -> runSerializationBenchmarks());
 
         dataActions.getChildren().addAll(
-                addButton, editButton, deleteButton,
+                addButton, editButton, deleteButton, refreshButton,
                 generateButton, benchmarkButton, concurrencyButton, loadButton, saveButton,
                 importButton, exportButton, formatsButton
         );
@@ -262,7 +290,11 @@ public final class ContactDirectoryApp extends Application {
         confirmation.setContentText("Контакт будет удалён из Trie.");
         ButtonType answer = confirmation.showAndWait().orElse(ButtonType.CANCEL);
         if (answer.getButtonData() == ButtonBar.ButtonData.OK_DONE) {
-            directory.remove(selected);
+            try {
+                directory.remove(selected);
+            } catch (IllegalArgumentException error) {
+                showError("Удаление контакта", error.getMessage());
+            }
             refreshAll();
         }
     }
@@ -366,7 +398,7 @@ public final class ContactDirectoryApp extends Application {
             }
         };
         task.setOnSucceeded(event -> {
-            directory = task.getValue();
+            directory.replaceWith(task.getValue());
             finishOperation();
             refreshAll();
             showInformation("Генерация завершена", "Создано контактов: " + count);
@@ -495,7 +527,7 @@ public final class ContactDirectoryApp extends Application {
         };
         task.setOnSucceeded(event -> {
             LoadOutcome outcome = task.getValue();
-            directory = outcome.directory();
+            directory.replaceWith(outcome.directory());
             finishOperation();
             refreshAll();
             if (!outcome.result().errors().isEmpty()) {
@@ -590,7 +622,7 @@ public final class ContactDirectoryApp extends Application {
             }
         };
         task.setOnSucceeded(event -> {
-            directory = task.getValue();
+            directory.replaceWith(task.getValue());
             finishOperation();
             prefixField.clear();
             refreshAll();
