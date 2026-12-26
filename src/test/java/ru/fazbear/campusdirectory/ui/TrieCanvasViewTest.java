@@ -648,6 +648,30 @@ class TrieCanvasViewTest {
     }
 
     @Test
+    void deleteButtonSendsCountAndRefreshesTable() throws Exception {
+        directory.add(new PersonalContact("Анна", "123", "", ""));
+        directory.add(new PersonalContact("Вера", "456", "", ""));
+        directory.add(new PersonalContact("Яна", "789", "", ""));
+        var app = openWindow();
+        search(app, "", "refreshAll");
+        var click = new FutureTask<Void>(() -> {
+            var buttons = (Pane) field(app, "dataActions");
+            buttons.getChildren().stream()
+                    .filter(node -> node instanceof javafx.scene.control.Button)
+                    .map(node -> (javafx.scene.control.Button) node)
+                    .filter(button -> button.getText().equals("Удалить"))
+                    .findFirst().orElseThrow().fire();
+            return null;
+        });
+        Platform.runLater(click);
+        answerDialog("Удаление контактов", ButtonType.OK, pane ->
+                ((TextField) pane.getContent().lookup(".text-field")).setText("2"));
+        click.get(10, TimeUnit.SECONDS);
+        waitForOperation(app);
+        assertEquals(List.of("Яна"), names(app));
+    }
+
+    @Test
     void refreshButtonReadsNewContactsFromServer() throws Exception {
         var app = openWindow();
         directory.add(new PersonalContact("Анна", "123", "", ""));

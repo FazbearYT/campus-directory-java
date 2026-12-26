@@ -75,8 +75,8 @@ public final class HttpApiClient implements ApiClient {
     }
 
     @Override
-    public void delete(long id) throws IOException {
-        send(request(CONTACTS + "/" + id).DELETE());
+    public void deleteContacts(int count) throws IOException {
+        send(request("/delete?count=" + count).DELETE());
     }
 
     @Override

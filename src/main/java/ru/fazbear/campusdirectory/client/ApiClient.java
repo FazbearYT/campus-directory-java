@@ -14,7 +14,7 @@ public interface ApiClient extends AutoCloseable {
     int countByPrefix(String prefix) throws IOException;
     ContactDto create(ContactDto contact) throws IOException;
     ContactDto update(ContactDto contact) throws IOException;
-    void delete(long id) throws IOException;
+    void deleteContacts(int count) throws IOException;
     TrieNodeSnapshot getTree() throws IOException;
     long getRevision() throws IOException;
     byte[] exportContacts(String format, int version) throws IOException;

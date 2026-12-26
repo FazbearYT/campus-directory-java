@@ -35,6 +35,7 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputDialog;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.FlowPane;
@@ -208,14 +209,12 @@ public final class ContactDirectoryApp extends Application {
         Button formatsButton = new Button("Сравнить форматы");
 
         addButton.setDefaultButton(true);
-        var readOnly = Bindings.createBooleanBinding(() -> !canEditSelection(),
-                table.getSelectionModel().selectedItemProperty());
-        editButton.disableProperty().bind(readOnly);
-        deleteButton.disableProperty().bind(readOnly);
+        editButton.disableProperty().bind(Bindings.createBooleanBinding(() -> !canEditSelection(),
+                table.getSelectionModel().selectedItemProperty()));
 
         addButton.setOnAction(event -> addContact());
         editButton.setOnAction(event -> editContact());
-        deleteButton.setOnAction(event -> deleteContact());
+        deleteButton.setOnAction(event -> deleteContacts());
         generateButton.setOnAction(event -> generateContacts());
         benchmarkButton.setOnAction(event -> runBenchmarks());
         concurrencyButton.setOnAction(event -> runConcurrencyExperiment());
@@ -310,19 +309,27 @@ public final class ContactDirectoryApp extends Application {
                         saved -> refreshAndSelect(saved.id())));
     }
 
-    private void deleteContact() {
-        ContactDto selected = table.getSelectionModel().getSelectedItem();
-        var confirmation = new Alert(Alert.AlertType.CONFIRMATION);
-        confirmation.initOwner(stage);
-        confirmation.setTitle("Удаление контакта");
-        confirmation.setHeaderText("Удалить «" + selected.name() + "»?");
-        confirmation.setContentText("Контакт будет удалён с сервера.");
-        if (confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
-            runRequest("Удаление контакта", () -> {
-                api.delete(selected.id());
-                return null;
-            }, ignored -> refreshAll());
+    private void deleteContacts() {
+        var dialog = new TextInputDialog("1");
+        dialog.initOwner(stage);
+        dialog.setTitle("Удаление контактов");
+        dialog.setHeaderText("Сервер удалит первые редактируемые контакты из справочника.");
+        dialog.setContentText("Сколько удалить?");
+        dialog.showAndWait().ifPresent(this::requestDeletion);
+    }
+
+    private void requestDeletion(String input) {
+        int count;
+        try {
+            count = Integer.parseInt(input.strip());
+        } catch (NumberFormatException error) {
+            showError("Удаление контактов", "Введите целое число.");
+            return;
         }
+        runRequest("Удаление контактов", () -> {
+            api.deleteContacts(count);
+            return null;
+        }, ignored -> refreshAll());
     }
 
     private void findContact() {

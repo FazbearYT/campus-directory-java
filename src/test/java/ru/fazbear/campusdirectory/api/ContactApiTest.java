@@ -104,7 +104,7 @@ class ContactApiTest {
     void clientShowsServerMessageAfterDeletion() throws Exception {
         try (var client = new HttpApiClient(address)) {
             var saved = client.create(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
-            client.delete(saved.id());
+            client.deleteContacts(1);
             var error = assertThrows(java.io.IOException.class, () -> client.findById(saved.id()));
             assertTrue(error.getMessage().contains("404"));
             assertTrue(error.getMessage().contains("не найден"));
@@ -173,6 +173,34 @@ class ContactApiTest {
         create(ANNA);
         create(ANNA.replace("Анна", "Вера"));
         assertEquals(1, get(CONTACTS + "/count?prefix=ан").asInt());
+    }
+
+    @Test
+    void bulkDeleteRemovesExactlyTheRequestedEditableContacts() throws Exception {
+        directory.replaceAll(List.of(new EmergencyContact("Аварийный", "112", "", "НГТУ")));
+        create(ANNA);
+        create(ANNA.replace("Анна", "Вера"));
+        String remaining = create(ANNA.replace("Анна", "Яна"));
+
+        var response = send("DELETE", "/delete?count=2", new byte[0]);
+
+        assertEquals(204, response.statusCode());
+        assertEquals(0, response.body().length);
+        assertEquals(2, get(CONTACTS).size());
+        assertEquals(1, get(CONTACTS + "?type=EMERGENCY").size());
+        assertEquals("Яна", get(remaining).get("name").asText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"?count=2", "?count=0", "?count=-1", "?count=abc", ""})
+    void invalidBulkDeleteLeavesDirectoryUntouched(String query) throws Exception {
+        directory.replaceAll(List.of(new EmergencyContact("Аварийный", "112", "", "НГТУ")));
+        create(ANNA);
+        var before = get(CONTACTS);
+
+        checkProblem(400, send("DELETE", "/delete" + query, new byte[0]));
+
+        assertEquals(before, get(CONTACTS));
     }
 
     @Test
