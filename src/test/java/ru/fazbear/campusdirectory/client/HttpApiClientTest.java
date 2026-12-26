@@ -11,6 +11,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import ru.fazbear.campusdirectory.api.ContactDto;
+import ru.fazbear.campusdirectory.model.PersonalContact;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class HttpApiClientTest {
@@ -37,6 +40,21 @@ class HttpApiClientTest {
                 exchange.getResponseBody().write(bytes);
             }
         });
+    }
+
+    @Test
+    void createContactReadsSavedContactFromServerResponse() throws IOException {
+        respondWith("""
+                {"id":42,"type":"PERSONAL","name":"Анна Иванова","phone":"123"}
+                """);
+        ContactDto newContact = ContactDto.from(null, new PersonalContact("Анна", "123", "", ""));
+
+        try (var client = new HttpApiClient(address)) {
+            ContactDto savedContact = client.createContact(newContact);
+
+            assertEquals(42L, savedContact.id());
+            assertEquals("Анна Иванова", savedContact.name());
+        }
     }
 
     @Test

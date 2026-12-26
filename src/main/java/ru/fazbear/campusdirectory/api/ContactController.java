@@ -1,14 +1,16 @@
 package ru.fazbear.campusdirectory.api;
 
 import java.net.URI;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import ru.fazbear.campusdirectory.model.Contact;
 import ru.fazbear.campusdirectory.service.ContactDirectory;
+import ru.fazbear.campusdirectory.service.ContactDirectory.Entry;
 import ru.fazbear.campusdirectory.trie.TrieNodeSnapshot;
 
 @RestController
@@ -22,14 +24,27 @@ public class ContactController {
         this.directory = directory;
     }
 
-    private ContactDto toDto(ContactDirectory.Entry entry) {
+    private ContactDto toDto(Entry entry) {
         return ContactDto.from(entry.id(), entry.contact());
     }
 
     @GetMapping
     public List<ContactDto> list(@ModelAttribute ContactFilter filter) {
-        var entries = filter.name() == null ? directory.entries() : directory.findEntriesByName(filter.name());
-        return Arrays.stream(entries).map(this::toDto).filter(filter::matches).toList();
+        Entry[] entries;
+        if (filter.name() == null) {
+            entries = directory.entries();
+        } else {
+            entries = directory.findEntriesByName(filter.name());
+        }
+
+        List<ContactDto> result = new ArrayList<>();
+        for (Entry entry : entries) {
+            ContactDto contact = toDto(entry);
+            if (filter.matches(contact)) {
+                result.add(contact);
+            }
+        }
+        return result;
     }
 
     @GetMapping("/tree")
@@ -48,31 +63,40 @@ public class ContactController {
     }
 
     @PostMapping
-    public ResponseEntity<ContactDto> create(@RequestBody ContactDto request) {
+    public ResponseEntity<ContactDto> createContact(@RequestBody ContactDto request) {
         if (request.id() != null) {
             throw new ContactConflictException("При создании контакта номер назначает сервер");
         }
-        ContactDto created = toDto(directory.add(request.toContact()));
-        return ResponseEntity.created(URI.create("/api/contacts/" + created.id())).body(created);
+        Contact contact = request.toContact();
+        Entry saved = directory.add(contact);
+        ContactDto responseBody = toDto(saved);
+        URI location = URI.create("/api/contacts/" + saved.id());
+        return ResponseEntity.created(location).body(responseBody);
     }
 
     @PutMapping("/{id}")
-    public ContactDto update(@PathVariable long id, @RequestBody ContactDto request) {
+    public ContactDto updateContact(@PathVariable long id, @RequestBody ContactDto request) {
         if (request.id() != null && request.id() != id) {
             throw new ContactConflictException("Номера контакта в адресе и теле запроса различаются");
         }
-        return toDto(directory.updateById(id, request.toContact()));
+        Contact contact = request.toContact();
+        Entry saved = directory.updateById(id, contact);
+        return toDto(saved);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable long id) {
+    public void deleteContact(@PathVariable long id) {
         directory.removeById(id);
     }
 
     @GetMapping("/search")
     public List<ContactDto> search(@RequestParam String prefix) {
-        return Arrays.stream(directory.findByPrefix(prefix)).map(this::toDto).toList();
+        List<ContactDto> result = new ArrayList<>();
+        for (Entry entry : directory.findByPrefix(prefix)) {
+            result.add(toDto(entry));
+        }
+        return result;
     }
 
     @GetMapping("/count")

@@ -1,5 +1,6 @@
 package ru.fazbear.campusdirectory.service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -11,6 +12,7 @@ import java.util.function.IntConsumer;
 import org.springframework.stereotype.Service;
 
 import ru.fazbear.campusdirectory.io.ContactArchive;
+import ru.fazbear.campusdirectory.io.ContactData;
 import ru.fazbear.campusdirectory.model.Contact;
 import ru.fazbear.campusdirectory.model.ContactValidator;
 import ru.fazbear.campusdirectory.model.Editable;
@@ -148,9 +150,17 @@ public final class ContactDirectory {
         return contacts.snapshot(maximumNodes, maximumDepth);
     }
 
+    public void importArchive(ContactArchive archive) {
+        importArchive(archive, () -> false, completed -> { });
+    }
+
     public void importArchive(ContactArchive archive, BooleanSupplier cancelled, IntConsumer progress) {
-        replaceAll(archive.migrateToCurrent().contacts().stream().map(data -> data.toContact()).toList(),
-                cancelled, progress);
+        ContactArchive current = archive.migrateToCurrent();
+        List<Contact> loadedContacts = new ArrayList<>();
+        for (ContactData data : current.contacts()) {
+            loadedContacts.add(data.toContact());
+        }
+        replaceAll(loadedContacts, cancelled, progress);
     }
 
     public void replaceAll(List<Contact> loadedContacts) {

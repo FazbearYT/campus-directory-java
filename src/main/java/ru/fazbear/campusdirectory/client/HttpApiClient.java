@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.List;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import ru.fazbear.campusdirectory.api.ContactDto;
@@ -37,86 +38,118 @@ public final class HttpApiClient implements ApiClient {
 
     @Override
     public List<ContactDto> findAll() throws IOException {
-        return List.of(get(CONTACTS, ContactDto[].class));
+        return getContactList(CONTACTS);
     }
 
     @Override
     public ContactDto findById(long id) throws IOException {
-        return get(CONTACTS + "/" + id, ContactDto.class);
+        byte[] responseBody = sendGetRequest(CONTACTS + "/" + id);
+        return parseJsonResponse(responseBody, ContactDto.class);
     }
 
     @Override
     public List<ContactDto> findByName(String name) throws IOException {
-        return List.of(get(CONTACTS + "?name=" + encode(name), ContactDto[].class));
+        return getContactList(CONTACTS + "?name=" + encode(name));
     }
 
     @Override
     public List<ContactDto> autocomplete(String prefix) throws IOException {
-        return List.of(get(CONTACTS + "/search?prefix=" + encode(prefix), ContactDto[].class));
+        return getContactList(CONTACTS + "/search?prefix=" + encode(prefix));
     }
 
     @Override
     public int countByPrefix(String prefix) throws IOException {
-        return get(CONTACTS + "/count?prefix=" + encode(prefix), Integer.class);
+        byte[] responseBody = sendGetRequest(CONTACTS + "/count?prefix=" + encode(prefix));
+        return parseJsonResponse(responseBody, Integer.class);
     }
 
     @Override
-    public ContactDto create(ContactDto contact) throws IOException {
-        var request = request(CONTACTS).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(contact)));
-        return readJson(send(request), ContactDto.class);
+    public ContactDto createContact(ContactDto contact) throws IOException {
+        String requestJson = json.writeValueAsString(contact);
+        HttpRequest request = newRequestBuilder(CONTACTS)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(requestJson))
+                .build();
+
+        HttpResponse<byte[]> response = sendAndReceive(request);
+        byte[] responseBody = response.body();
+        return parseJsonResponse(responseBody, ContactDto.class);
     }
 
     @Override
-    public ContactDto update(ContactDto contact) throws IOException {
-        var request = request(CONTACTS + "/" + contact.id()).header("Content-Type", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(contact)));
-        return readJson(send(request), ContactDto.class);
+    public ContactDto updateContact(ContactDto contact) throws IOException {
+        String requestJson = json.writeValueAsString(contact);
+        HttpRequest request = newRequestBuilder(CONTACTS + "/" + contact.id())
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(requestJson))
+                .build();
+
+        HttpResponse<byte[]> response = sendAndReceive(request);
+        byte[] responseBody = response.body();
+        return parseJsonResponse(responseBody, ContactDto.class);
     }
 
     @Override
-    public void delete(long id) throws IOException {
-        send(request(CONTACTS + "/" + id).DELETE());
+    public void deleteContact(long id) throws IOException {
+        HttpRequest request = newRequestBuilder(CONTACTS + "/" + id).DELETE().build();
+        sendAndReceive(request);
     }
 
     @Override
     public TrieNodeSnapshot getTree() throws IOException {
-        return get(CONTACTS + "/tree", TrieNodeSnapshot.class);
+        byte[] responseBody = sendGetRequest(CONTACTS + "/tree");
+        return parseJsonResponse(responseBody, TrieNodeSnapshot.class);
     }
 
     @Override
     public long getRevision() throws IOException {
-        return get(CONTACTS + "/revision", Long.class);
+        byte[] responseBody = sendGetRequest(CONTACTS + "/revision");
+        return parseJsonResponse(responseBody, Long.class);
     }
 
     @Override
     public byte[] exportContacts(String format, int version) throws IOException {
-        return send(request("/api/export?format=" + encode(format) + "&version=" + version)
-                .POST(HttpRequest.BodyPublishers.noBody()));
+        String path = "/api/export?format=" + encode(format) + "&version=" + version;
+        HttpRequest request = newRequestBuilder(path)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        HttpResponse<byte[]> response = sendAndReceive(request);
+        return response.body();
     }
 
     @Override
-    public void importContacts(String format, byte[] bytes) throws IOException {
-        send(request("/api/import?format=" + encode(format))
+    public void importContacts(String format, byte[] archive) throws IOException {
+        HttpRequest request = newRequestBuilder("/api/import?format=" + encode(format))
                 .header("Content-Type", "application/octet-stream")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes)));
+                .POST(HttpRequest.BodyPublishers.ofByteArray(archive))
+                .build();
+        sendAndReceive(request);
     }
 
     private String encode(String text) {
         return URLEncoder.encode(text, StandardCharsets.UTF_8);
     }
 
-    private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(server.resolve(path)).timeout(timeout);
+    private HttpRequest.Builder newRequestBuilder(String path) {
+        URI address = server.resolve(path);
+        return HttpRequest.newBuilder(address).timeout(timeout);
     }
 
-    private <T> T get(String path, Class<T> type) throws IOException {
-        return readJson(send(request(path).GET()), type);
+    private List<ContactDto> getContactList(String path) throws IOException {
+        byte[] responseBody = sendGetRequest(path);
+        ContactDto[] contacts = parseJsonResponse(responseBody, ContactDto[].class);
+        return List.of(contacts);
     }
 
-    private <T> T readJson(byte[] bytes, Class<T> type) throws IOException {
+    private byte[] sendGetRequest(String path) throws IOException {
+        HttpRequest request = newRequestBuilder(path).GET().build();
+        HttpResponse<byte[]> response = sendAndReceive(request);
+        return response.body();
+    }
+
+    private <T> T parseJsonResponse(byte[] responseBody, Class<T> resultType) throws IOException {
         try {
-            T value = json.readValue(bytes, type);
+            T value = json.readValue(responseBody, resultType);
             if (value == null) {
                 throw new IOException("Сервер вернул пустой результат");
             }
@@ -126,10 +159,10 @@ public final class HttpApiClient implements ApiClient {
         }
     }
 
-    private byte[] send(HttpRequest.Builder request) throws IOException {
+    private HttpResponse<byte[]> sendAndReceive(HttpRequest request) throws IOException {
         HttpResponse<byte[]> response;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+            response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (HttpTimeoutException error) {
             throw new IOException("Истекло время ожидания ответа сервера", error);
         } catch (ConnectException error) {
@@ -141,14 +174,19 @@ public final class HttpApiClient implements ApiClient {
             throw new IOException("Соединение с сервером прервано", error);
         }
         if (response.statusCode() >= 300) {
-            String detail = "Ошибка запроса";
-            if (response.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json")) {
-                detail = readJson(response.body(), com.fasterxml.jackson.databind.JsonNode.class)
-                        .path("detail").asText(detail);
-            }
+            String detail = readErrorDetail(response);
             throw new IOException("HTTP " + response.statusCode() + ": " + detail);
         }
-        return response.body();
+        return response;
+    }
+
+    private String readErrorDetail(HttpResponse<byte[]> response) throws IOException {
+        String contentType = response.headers().firstValue("Content-Type").orElse("");
+        if (!contentType.startsWith("application/problem+json")) {
+            return "Ошибка запроса";
+        }
+        JsonNode problem = parseJsonResponse(response.body(), JsonNode.class);
+        return problem.path("detail").asText("Ошибка запроса");
     }
 
     @Override

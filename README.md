@@ -39,6 +39,30 @@
 - Каждые три секунды клиент проверяет номер изменения через `GET /api/contacts/revision`. Когда другой клиент меняет справочник, окно обновляет таблицу и дерево после завершения активной операции и закрытия диалогов.
 - При экспорте сервер формирует JSON или BIN. Параметр `version` позволяет запросить более раннюю схему, например `POST /api/export?format=json&version=2`. При импорте клиент отправляет содержимое файла, сервер выполняет миграцию и заменяет набор после проверки всех записей. Генерация и чтение CSV готовят данные на клиенте и передают их через импорт BIN.
 
+### Где искать код ЛР6
+
+| Роль | Точки входа и классы |
+|---|---|
+| Клиент | [DirectoryClient](src/main/java/ru/fazbear/campusdirectory/DirectoryClient.java) запускает [ContactDirectoryApp](src/main/java/ru/fazbear/campusdirectory/ContactDirectoryApp.java). Окно получает ввод через [ContactDialog](src/main/java/ru/fazbear/campusdirectory/ui/ContactDialog.java) и рисует дерево через [TrieCanvasView](src/main/java/ru/fazbear/campusdirectory/ui/TrieCanvasView.java). |
+| Сеть на клиенте | [ApiClient](src/main/java/ru/fazbear/campusdirectory/client/ApiClient.java) перечисляет операции. [HttpApiClient](src/main/java/ru/fazbear/campusdirectory/client/HttpApiClient.java) собирает запросы, отправляет их и читает ответы. |
+| Сервер | [DirectoryServer](src/main/java/ru/fazbear/campusdirectory/DirectoryServer.java) запускает Spring. [ContactController](src/main/java/ru/fazbear/campusdirectory/api/ContactController.java) обрабатывает запросы к справочнику, [ArchiveController](src/main/java/ru/fazbear/campusdirectory/api/ArchiveController.java) отвечает за импорт и экспорт. [ContactDirectory](src/main/java/ru/fazbear/campusdirectory/service/ContactDirectory.java) хранит данные и меняет номер ревизии. |
+| Ошибки | На сервере [ApiErrors](src/main/java/ru/fazbear/campusdirectory/api/ApiErrors.java) формирует ответ с описанием ошибки. На клиенте `sendAndReceive` проверяет статус, `readErrorDetail` читает описание, `configureTaskFailure` показывает ошибку в окне. |
+| Общие данные | [ContactDto](src/main/java/ru/fazbear/campusdirectory/api/ContactDto.java) описывает поля контакта для обмена, [TrieNodeSnapshot](src/main/java/ru/fazbear/campusdirectory/trie/TrieNodeSnapshot.java) описывает снимок дерева. У каждого процесса свои объекты. Между процессами передаётся JSON или содержимое архива. |
+
+#### Как проследить добавление контакта
+
+1. В `ContactDirectoryApp.addContact` окно получает данные формы и вызывает `api.createContact` в фоновой задаче.
+2. В `HttpApiClient.createContact` переменная `requestJson` содержит текст JSON. Заголовок `Content-Type` сообщает формат, а `POST` получает тело запроса.
+3. По HTTP запрос `POST /api/contacts` приходит в `ContactController.createContact`. Spring читает тело в параметр `@RequestBody`. Метод `ContactDirectory.add` сохраняет контакт и назначает ID.
+4. Сервер возвращает статус 201, заголовок `Location` и контакт в теле ответа. На клиенте `sendAndReceive` возвращает HTTP-ответ. Метод `parseJsonResponse` читает его тело как `ContactDto`.
+5. В `showSavedContact` окно берёт ID из полученного контакта и обновляет таблицу с выделением этой записи.
+
+#### Как различить два пути импорта
+
+При импорте из окна `uploadArchive` вызывает `HttpApiClient.importContacts`. Запрос `POST /api/import` попадает в `ArchiveController.importContacts`. Сервер читает архив и вызывает `ContactDirectory.importArchive` для действующего справочника.
+
+В тестах локальной загрузки [ContactFileService](src/main/java/ru/fazbear/campusdirectory/service/ContactFileService.java) вызывает `restore`, создаёт отдельный справочник и передаёт в `importArchive` функции отмены и прогресса. Этот путь не участвует в HTTP-запросе.
+
 ### Проверка сетевых ошибок
 
 Остановите сервер и нажмите «Обновить». Клиент покажет ошибку и сохранит последние полученные данные на экране. Запустите сервер и снова нажмите «Обновить». Окно загрузит актуальное состояние без перезапуска клиента. Если связь оборвалась во время записи, сначала обновите таблицу, чтобы узнать, успел ли сервер выполнить запрос.

@@ -6,6 +6,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
@@ -294,9 +295,16 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void addContact() {
-        ContactDialog.showCreate(stage, this::validateForm).ifPresent(contact ->
-                runRequest("Добавление контакта", () -> api.create(ContactDto.from(null, contact)),
-                        saved -> refreshAndSelect(saved.id())));
+        Optional<Contact> input = ContactDialog.showCreate(stage, this::validateForm);
+        if (input.isEmpty()) {
+            return;
+        }
+        ContactDto newContact = ContactDto.from(null, input.get());
+        runRequest("Добавление контакта", () -> api.createContact(newContact), this::showSavedContact);
+    }
+
+    private void showSavedContact(ContactDto savedContact) {
+        refreshAndSelect(savedContact.id());
     }
 
     private void editContact() {
@@ -305,9 +313,13 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void showEditDialog(ContactDto current) {
-        ContactDialog.showEdit(stage, current.toContact(), this::validateForm).ifPresent(contact ->
-                runRequest("Изменение контакта", () -> api.update(ContactDto.from(current.id(), contact)),
-                        saved -> refreshAndSelect(saved.id())));
+        Contact contact = current.toContact();
+        Optional<Contact> input = ContactDialog.showEdit(stage, contact, this::validateForm);
+        if (input.isEmpty()) {
+            return;
+        }
+        ContactDto editedContact = ContactDto.from(current.id(), input.get());
+        runRequest("Изменение контакта", () -> api.updateContact(editedContact), this::showSavedContact);
     }
 
     private void deleteContact() {
@@ -319,7 +331,7 @@ public final class ContactDirectoryApp extends Application {
         confirmation.setContentText("Контакт будет удалён с сервера.");
         if (confirmation.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
             runRequest("Удаление контакта", () -> {
-                api.delete(selected.id());
+                api.deleteContact(selected.id());
                 return null;
             }, ignored -> refreshAll());
         }
@@ -590,22 +602,32 @@ public final class ContactDirectoryApp extends Application {
         };
         task.setOnSucceeded(event -> {
             finishOperation();
-            ArchiveFile archive = task.getValue();
-            boolean confirmed = archive.version() < ContactArchive.CURRENT_VERSION
-                    ? confirmMigration(archive.version())
-                    : confirmReplacement("Импортировать новый набор?");
-            if (confirmed) {
-                runRequest("Импорт на сервер", () -> {
-                    api.importContacts(serializer.format(), archive.bytes());
-                    return null;
-                }, ignored -> {
-                    prefixField.clear();
-                    refreshAll();
-                });
-            }
+            confirmArchiveImport(serializer.format(), task.getValue());
         });
         configureTaskFailure(task, "Не удалось прочитать файл");
         startTask(task, true);
+    }
+
+    private void confirmArchiveImport(String format, ArchiveFile archive) {
+        boolean confirmed;
+        if (archive.version() < ContactArchive.CURRENT_VERSION) {
+            confirmed = confirmMigration(archive.version());
+        } else {
+            confirmed = confirmReplacement("Импортировать новый набор?");
+        }
+        if (confirmed) {
+            uploadArchive(format, archive.bytes());
+        }
+    }
+
+    private void uploadArchive(String format, byte[] bytes) {
+        runRequest("Импорт на сервер", () -> {
+            api.importContacts(format, bytes);
+            return null;
+        }, ignored -> {
+            prefixField.clear();
+            refreshAll();
+        });
     }
 
     private record ArchiveFile(byte[] bytes, int version) {
@@ -807,20 +829,26 @@ public final class ContactDirectoryApp extends Application {
     }
 
     private void refreshAndSelect(Long selectedId) {
-        runRequest("Обновление справочника", () -> {
-            long currentRevision = api.getRevision();
-            var contacts = api.findAll();
-            return new DirectoryView(currentRevision, new SearchResult(contacts, api.getTree(), contacts.size()));
-        }, view -> {
-            revision = view.revision();
-            display(view.result(), "Справочник");
-            if (selectedId != null) {
-                selectContact(selectedId);
-            }
-            if (changes.getState() == Worker.State.FAILED) {
-                changes.restart();
-            }
-        });
+        runRequest("Обновление справочника", this::loadDirectory, view -> showDirectory(view, selectedId));
+    }
+
+    private DirectoryView loadDirectory() throws IOException {
+        long currentRevision = api.getRevision();
+        List<ContactDto> contacts = api.findAll();
+        TrieNodeSnapshot tree = api.getTree();
+        SearchResult result = new SearchResult(contacts, tree, contacts.size());
+        return new DirectoryView(currentRevision, result);
+    }
+
+    private void showDirectory(DirectoryView view, Long selectedId) {
+        revision = view.revision();
+        display(view.result(), "Справочник");
+        if (selectedId != null) {
+            selectContact(selectedId);
+        }
+        if (changes.getState() == Worker.State.FAILED) {
+            changes.restart();
+        }
     }
 
     private record DirectoryView(long revision, SearchResult result) {

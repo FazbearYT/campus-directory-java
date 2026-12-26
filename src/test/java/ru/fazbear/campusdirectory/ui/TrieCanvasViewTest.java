@@ -631,7 +631,7 @@ class TrieCanvasViewTest {
                 return window;
             });
             try (temporaryServer) {
-                remote.create(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
+                remote.createContact(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
                 search(app, "", "refreshAll");
                 assertEquals(List.of("Анна"), names(app));
             }
@@ -676,7 +676,7 @@ class TrieCanvasViewTest {
             });
             try {
                 waitForOperation(app);
-                api.create(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
+                api.createContact(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 while (names(app).isEmpty() && System.nanoTime() < deadline) {
                     Thread.sleep(50);

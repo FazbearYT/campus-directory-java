@@ -81,9 +81,9 @@ class ContactApiTest {
     @Test
     void clientEditsContactByItsOriginalId() throws Exception {
         try (var client = new HttpApiClient(address)) {
-            var first = client.create(ContactDto.from(null, new PersonalContact("А + Б & В", "123", "", "")));
+            var first = client.createContact(ContactDto.from(null, new PersonalContact("А + Б & В", "123", "", "")));
             var edited = ContactDto.from(first.id(), new PersonalContact("Галина", "456", "", ""));
-            client.update(edited);
+            client.updateContact(edited);
             assertEquals(edited, client.findById(first.id()));
         }
     }
@@ -92,7 +92,7 @@ class ContactApiTest {
     void clientEncodesSpecialCharactersInSearch() throws Exception {
         try (var client = new HttpApiClient(address)) {
             String name = "А + Б & В?#";
-            var saved = client.create(ContactDto.from(null, new PersonalContact(name, "123", "", "")));
+            var saved = client.createContact(ContactDto.from(null, new PersonalContact(name, "123", "", "")));
             assertEquals(List.of(saved), client.findByName(name));
             assertEquals(1, client.countByPrefix("А + Б &"));
             assertEquals(List.of(saved), client.autocomplete("А + Б &"));
@@ -103,8 +103,8 @@ class ContactApiTest {
     @Test
     void clientShowsServerMessageAfterDeletion() throws Exception {
         try (var client = new HttpApiClient(address)) {
-            var saved = client.create(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
-            client.delete(saved.id());
+            var saved = client.createContact(ContactDto.from(null, new PersonalContact("Анна", "123", "", "")));
+            client.deleteContact(saved.id());
             var error = assertThrows(java.io.IOException.class, () -> client.findById(saved.id()));
             assertTrue(error.getMessage().contains("404"));
             assertTrue(error.getMessage().contains("не найден"));
@@ -116,7 +116,7 @@ class ContactApiTest {
     void clientImportsDowngradedArchive(String format) throws Exception {
         try (var client = new HttpApiClient(address)) {
             var original = new PersonalContact("Анна", "123", "", "", "Заметка", true);
-            client.create(ContactDto.from(null, original));
+            client.createContact(ContactDto.from(null, original));
             byte[] archive = client.exportContacts(format, 2);
             client.importContacts(format, archive);
             var restored = client.findAll().getFirst();

@@ -12,9 +12,9 @@ public interface ApiClient extends AutoCloseable {
     List<ContactDto> findByName(String name) throws IOException;
     List<ContactDto> autocomplete(String prefix) throws IOException;
     int countByPrefix(String prefix) throws IOException;
-    ContactDto create(ContactDto contact) throws IOException;
-    ContactDto update(ContactDto contact) throws IOException;
-    void delete(long id) throws IOException;
+    ContactDto createContact(ContactDto contact) throws IOException;
+    ContactDto updateContact(ContactDto contact) throws IOException;
+    void deleteContact(long id) throws IOException;
     TrieNodeSnapshot getTree() throws IOException;
     long getRevision() throws IOException;
     byte[] exportContacts(String format, int version) throws IOException;

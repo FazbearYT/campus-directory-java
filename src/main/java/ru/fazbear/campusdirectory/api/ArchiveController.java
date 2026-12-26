@@ -34,10 +34,12 @@ public class ArchiveController {
         if (version != null) {
             archive = archive.downgradeTo(version);
         }
+        byte[] responseBody = serializer.serialize(archive);
+        MediaType contentType = serializer == json ? MediaType.APPLICATION_JSON : MediaType.APPLICATION_OCTET_STREAM;
         return ResponseEntity.ok()
-                .contentType(serializer == json ? MediaType.APPLICATION_JSON : MediaType.APPLICATION_OCTET_STREAM)
+                .contentType(contentType)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=contacts." + format)
-                .body(serializer.serialize(archive));
+                .body(responseBody);
     }
 
     @PostMapping("/import")
@@ -50,8 +52,9 @@ public class ArchiveController {
         if (format == null) {
             format = MediaType.APPLICATION_OCTET_STREAM.isCompatibleWith(contentType) ? "bin" : "json";
         }
-        ContactArchive archive = serializerFor(format).deserialize(bytes);
-        directory.importArchive(archive, () -> false, completed -> { });
+        Serializer<ContactArchive> serializer = serializerFor(format);
+        ContactArchive archive = serializer.deserialize(bytes);
+        directory.importArchive(archive);
     }
 
     private Serializer<ContactArchive> serializerFor(String format) {
