@@ -109,6 +109,26 @@ public final class ContactDirectory {
         remove(findById(id));
     }
 
+    public synchronized void removeContacts(int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("Число удаляемых контактов должно быть положительным");
+        }
+
+        List<Entry> selected = Arrays.stream(contacts.getAll())
+                .filter(entry -> entry.contact() instanceof Editable)
+                .limit(count)
+                .toList();
+        if (selected.size() < count) {
+            throw new IllegalArgumentException("Запрошено контактов: " + count
+                    + ". Доступно для удаления: " + selected.size());
+        }
+
+        for (Entry entry : selected) {
+            contacts.remove(entry);
+        }
+        onChange.run();
+    }
+
     private boolean remove(Entry entry) {
         requireEditable(entry.contact());
         boolean removed = contacts.remove(entry);

@@ -127,6 +127,34 @@ class ContactApiTest {
     }
 
     @Test
+    void bulkDeleteRemovesExactlyTheRequestedEditableContacts() throws Exception {
+        directory.replaceAll(List.of(new EmergencyContact("Аварийный", "112", "", "НГТУ")));
+        create(ANNA);
+        create(ANNA.replace("Анна", "Вера"));
+        String remaining = create(ANNA.replace("Анна", "Яна"));
+
+        var response = send("DELETE", "/delete?count=2", new byte[0]);
+
+        assertEquals(204, response.statusCode());
+        assertEquals(0, response.body().length);
+        assertEquals(2, get(CONTACTS).size());
+        assertEquals(1, get(CONTACTS + "?type=EMERGENCY").size());
+        assertEquals("Яна", get(remaining).get("name").asText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"?count=2", "?count=0", "?count=-1", "?count=abc", ""})
+    void invalidBulkDeleteLeavesDirectoryUntouched(String query) throws Exception {
+        directory.replaceAll(List.of(new EmergencyContact("Аварийный", "112", "", "НГТУ")));
+        create(ANNA);
+        var before = get(CONTACTS);
+
+        checkProblem(400, send("DELETE", "/delete" + query, new byte[0]));
+
+        assertEquals(before, get(CONTACTS));
+    }
+
+    @Test
     void deletedContactIsNotFound() throws Exception {
         String location = create(ANNA);
         assertEquals(204, send("DELETE", location, new byte[0]).statusCode());
